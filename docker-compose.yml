@@ -1,88 +1,42 @@
-version: '3.8'
+name: tutor
+
+# user-service only. Postgres/Redis/RabbitMQ live in gateway/docker-compose.system.yml, which creates the
+# shared 'tutor-app'. Start that stack first, then this service:
+#   docker compose --env-file docker.env up -d --build
+# Hostnames postgres/redis/rabbitmq only resolve while the system stack is running.
+
+x-infra-env: &infra-env
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: '5432'
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD}
+  REDIS_URL: redis://:${REDIS_PASSWORD:?set REDIS_PASSWORD}@redis:6379
+  USER_QUEUE: user_queue
+  TUTOR_QUEUE: tutor_queue
+  THIRD_QUEUE: third_queue
+
+x-db-env: &db-env
+  DATABASE_URL: postgresql://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB}
 
 services:
   user-service:
     build:
       context: .
-      dockerfile: Dockerfile
       args:
         # Set from the shell before building, e.g. USER_GIT_COMMIT=$(git rev-parse --short HEAD)
         GIT_COMMIT: ${USER_GIT_COMMIT:-unknown}
-    container_name: user-service
-    ports:
-      - '127.0.0.1:4001:4001'
-    env_file:
-      - docker.env
+    restart: unless-stopped
+    ports: ['127.0.0.1:4001:4001']
+    env_file: ./.env
     environment:
-      - NODE_ENV=development
-      - PORT=4001
-    depends_on:
-      - postgres
-      - rabbitmq
-      - redis
-    networks:
-      - backend
-
-  postgres:
-    image: postgres:16-alpine
-    container_name: backends-postgres
-    environment:
-      - POSTGRES_DB=${POSTGRES_DB:?POSTGRES_DB chưa được set trong .env}
-      - POSTGRES_USER=${POSTGRES_USER:?POSTGRES_USER chưa được set trong .env}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD chưa được set trong .env}
-    ports:
-      - '127.0.0.1:5432:5432'
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    networks:
-      - backend
-
-  rabbitmq:
-    image: rabbitmq:3.13-management-alpine
-    container_name: backends-rabbitmq
-    environment:
-      - RABBITMQ_DEFAULT_USER=${RABBITMQ_DEFAULT_USER:?RABBITMQ_DEFAULT_USER chưa được set trong .env}
-      - RABBITMQ_DEFAULT_PASS=${RABBITMQ_DEFAULT_PASS:?RABBITMQ_DEFAULT_PASS chưa được set trong .env}
-    ports:
-      - '127.0.0.1:5672:5672'
-      - '127.0.0.1:15672:15672'
-    volumes:
-      - rabbitmq_data:/var/lib/rabbitmq
-    networks:
-      - backend
-
-  rabbitmq-acl:
-    image: node:22-alpine
-    restart: 'no'
-    depends_on:
-      rabbitmq: { condition: service_started }
-    environment:
-      RABBITMQ_MGMT_URL: http://rabbitmq:15672
-      RABBITMQ_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
-      RABBITMQ_GATEWAY_PASSWORD: ${RABBITMQ_GATEWAY_PASSWORD:?set RABBITMQ_GATEWAY_PASSWORD}
-      RABBITMQ_USER_SERVICE_PASSWORD: ${RABBITMQ_USER_SERVICE_PASSWORD:?set RABBITMQ_USER_SERVICE_PASSWORD}
-      RABBITMQ_TUTOR_PASSWORD: ${RABBITMQ_TUTOR_PASSWORD:?set RABBITMQ_TUTOR_PASSWORD}
-      RABBITMQ_THIRD_PASSWORD: ${RABBITMQ_THIRD_PASSWORD:?set RABBITMQ_THIRD_PASSWORD}
-    volumes:
-      - ./docker/rabbitmq/init-acl.mjs:/init-acl.mjs:ro
-    command: ['node', '/init-acl.mjs']
-    networks: [backend]
-  redis:
-    image: redis:7-alpine
-    container_name: backends-redis
-    ports:
-      - '127.0.0.1:6379:6379'
-    volumes:
-      - redis_data:/data
-    networks:
-      - backend
-
-volumes:
-  postgres_data:
-  rabbitmq_data:
-  redis_data:
+      <<: [*infra-env, *db-env]
+      RABBITMQ_URL: amqp://user_svc:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672
+      PORT: '4001'
+      NODE_ENV: development
+    networks: [tutor-app]
 
 networks:
-  backend:
-    driver: bridge
+  tutor-app:
+    external: true
+    name: tutor-app
