@@ -42,6 +42,7 @@ export type User = {
   emailVerified: boolean;
   mustChangePassword: boolean;
   role: string | null;
+  googleId?: string | null;
   gradesId: string[];
   createdAt: Date;
   updatedAt: Date;

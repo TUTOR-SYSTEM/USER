@@ -393,6 +393,21 @@ export class UserService {
   }
 
   /**
+   * Stores the Google account id after a Google sign-in. Internal write: the self-update path
+   * forbids `googleId` for the user, so the link is only set here, by the auth flow.
+   */
+  async linkGoogleIdService({ id, googleId }: { id: string; googleId: string }) {
+    if (!id || !checkUuidValid({ data: id }))
+      throw new BadRequestException(ERROR_MESSAGES.USER_ID_MUST_BE_UUID);
+
+    const updated = await this.userRepo.update(id, { googleId });
+    if (!updated) {
+      throw new BadRequestException(ERROR_MESSAGES.USER_NOT_FOUND);
+    }
+    return omitPassword(updated);
+  }
+
+  /**
    * Password write used by the change-password and reset-password flows. Every live login session
    * of the user is revoked afterwards (all devices), so refresh tokens and access stop working.
    */
