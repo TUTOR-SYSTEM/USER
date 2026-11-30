@@ -438,7 +438,7 @@ export class AuthService {
       firstName: string;
       lastName: string;
     },
-    { emailProven = true }: { emailProven?: boolean } = {},
+    { emailProven = true, googleId }: { emailProven?: boolean; googleId?: string } = {},
   ): Promise<User> {
     const email = normalizeEmail(profile.email);
     const [existing] = await this.userService.getUserByField({ field: 'email', value: email });
@@ -447,14 +447,18 @@ export class AuthService {
       if (existing.role !== 'STUDENT' || !emailProven) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
       }
-      if (existing.emailVerified) return existing;
+      // An account already bound to another Google id must not be handed over to this one.
+      if (googleId && existing.googleId && existing.googleId !== googleId) {
+        throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
+      }
+      if (existing.emailVerified) return this.linkGoogleId(existing, googleId);
 
       await this.userService.updateUserPasswordService({
         id: existing.id,
         password: randomUUID(),
       });
       await this.userService.setEmailVerifiedService({ id: existing.id, emailVerified: true });
-      return { ...existing, emailVerified: true };
+      return this.linkGoogleId({ ...existing, emailVerified: true }, googleId);
     }
 
     await this.userService.createUserService(
@@ -469,7 +473,14 @@ export class AuthService {
     );
     const [created] = await this.userService.getUserByField({ field: 'email', value: email });
     if (!created) throw new BadRequestException(ERROR_MESSAGES.FAILED_TO_CREATE_USER);
-    return created;
+    return this.linkGoogleId(created, googleId);
+  }
+
+  /** Binds the Google id the first time the account signs in with Google. */
+  private async linkGoogleId(user: User, googleId: string | undefined): Promise<User> {
+    if (!googleId || user.googleId === googleId) return user;
+    await this.userService.linkGoogleIdService({ id: user.id, googleId });
+    return { ...user, googleId };
   }
 
   /** Public registration always creates a STUDENT. TUTOR/ADMIN accounts are created by an admin. */
@@ -629,7 +640,9 @@ export class AuthService {
   }
 
   async googleLoginService(profile: GoogleProfile): Promise<LoginResponseDto> {
-    return this.issueLoginResponse(await this.findOrCreateOAuthUser(profile));
+    return this.issueLoginResponse(
+      await this.findOrCreateOAuthUser(profile, { googleId: profile.googleId }),
+    );
   }
 
   // Reset flow = a 6-digit one-time code. Only a salted hash is stored in third-service's Redis

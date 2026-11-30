@@ -125,7 +125,13 @@ async function bootstrap() {
     });
   }
 
-  const port = process.env.PORT ?? 8888;
+  // `??` does not fall back on an empty string, and dotenv loads `PORT=` (blank) as ''.
+  // Treat blank as the default and refuse anything that is not a valid TCP port.
+  const rawPort = process.env.PORT?.trim();
+  const port = rawPort ? Number(rawPort) : 4000;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`PORT must be an integer between 0 and 65535, got "${rawPort}"`);
+  }
   await app.listen(port);
   Logger.log(`[USER] listening on port ${port}`, 'Bootstrap');
 }
