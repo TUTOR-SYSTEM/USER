@@ -590,16 +590,44 @@ describe('AuthService', () => {
   });
 
   describe('OAuth sign-in', () => {
-    it('refuses to hand over an ADMIN/TUTOR/PARENT account with the generic credentials error', async () => {
+    it('signs in an ADMIN/TUTOR/PARENT account via Google and keeps its password', async () => {
       userService.getUserByField.mockResolvedValue([user({ role: 'TUTOR', emailVerified: false })]);
-      await expect(
-        service.googleLoginService({
-          email: 'tutor@b.test',
-          firstName: 'T',
-          lastName: 'U',
-        } as never),
-      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
+      await service.googleLoginService({
+        email: 'tutor@b.test',
+        firstName: 'T',
+        lastName: 'U',
+      } as never);
       expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      expect(userService.setEmailVerifiedService).toHaveBeenCalledWith({
+        id: USER_ID,
+        emailVerified: true,
+      });
+    });
+
+    it('signs in an existing account via Facebook without verifying the email or touching the password', async () => {
+      userService.getUserByField.mockResolvedValue([user({ role: 'PARENT', emailVerified: false })]);
+      await service.facebookLoginService({
+        email: 'parent@b.test',
+        firstName: 'P',
+        lastName: 'U',
+      } as never);
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      expect(userService.setEmailVerifiedService).not.toHaveBeenCalled();
+    });
+
+    it('creates a new social account as TUTOR', async () => {
+      userService.getUserByField
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([user({ role: 'TUTOR' })]);
+      await service.googleLoginService({
+        email: 'new@b.test',
+        firstName: 'N',
+        lastName: 'U',
+      } as never);
+      expect(userService.createUserService).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'TUTOR' }),
+        expect.anything(),
+      );
     });
 
     it('replaces the squatter password of an unverified STUDENT before issuing tokens', async () => {

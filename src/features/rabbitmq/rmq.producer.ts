@@ -17,6 +17,7 @@ import {
   TRACE_ID_HEADER,
 } from '@packages/context/request-context';
 import { requiresRpcSignature } from '@packages/helpers/redis-keys.policy';
+import { sealRpcIdentity } from '@packages/helpers/rpc-identity.helper';
 import { signRpcMessage } from '@packages/helpers/rpc-signature.helper';
 import {
   resolveRmqTarget,
@@ -59,6 +60,19 @@ function withRpcSignature<T>(message: T, pattern: string): T {
     throw new Error(`RPC_ACTOR_SECRET must be set to sign ${pattern}`);
   }
   return signRpcMessage(message as object, pattern, secret) as unknown as T;
+}
+
+/**
+ * Seals the identity (role) of a `notification.*` message for third-service, which honours the role
+ * it names only when sealed with RPC_ACTOR_SECRET (see rpc-identity.helper.ts). Other messages pass.
+ */
+function withIdentitySeal<T>(message: T, pattern: string): T {
+  if (!pattern.startsWith('notification.')) return message;
+  const secret = process.env.RPC_ACTOR_SECRET?.trim();
+  if (!secret) {
+    throw new Error(`RPC_ACTOR_SECRET must be set to forward a user identity for ${pattern}`);
+  }
+  return sealRpcIdentity(message, pattern, secret);
 }
 
 interface RpcErrorPayload {
@@ -110,7 +124,7 @@ export class RmqProducer implements OnModuleDestroy {
 
   emit<TResult = unknown, TInput = unknown>(pattern: string, message: TInput): Promise<TResult> {
     const client = this.clients[resolveRmqTarget(pattern)];
-    const { record, headers } = withTraceHeaders(withRpcSignature(message, pattern));
+    const { record, headers } = withTraceHeaders(withRpcSignature(withIdentitySeal(message, pattern), pattern));
     this.logger.log(
       `[EMIT] ${pattern} correlationId=${headers[CORRELATION_ID_HEADER]} traceId=${headers[TRACE_ID_HEADER]}`,
     );
@@ -133,7 +147,7 @@ export class RmqProducer implements OnModuleDestroy {
     maxRetries: number = 2,
   ): Promise<TResponse> {
     const client = this.clients[resolveRmqTarget(pattern)];
-    const { record, headers } = withTraceHeaders(withRpcSignature(message, pattern));
+    const { record, headers } = withTraceHeaders(withRpcSignature(withIdentitySeal(message, pattern), pattern));
     const correlationId = headers[CORRELATION_ID_HEADER];
     const traceId = headers[TRACE_ID_HEADER];
     const totalStartTime = Date.now();
