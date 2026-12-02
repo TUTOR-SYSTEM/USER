@@ -4,6 +4,7 @@
 // runs inside `NestFactory.create()` below). Without this, RmqProducer's ClientProxy
 // silently falls back to `amqp://guest:guest@localhost:5672` instead of the real URL.
 import 'dotenv/config';
+import { resolveRabbitMqUrl } from './features/rabbitmq/rmq-url';
 import { Logger } from '@nestjs/common';
 import { NestFactory, Reflector } from '@nestjs/core';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
@@ -54,7 +55,7 @@ async function bootstrap() {
     {
       transport: Transport.RMQ,
       options: {
-        urls: [process.env.RABBITMQ_URL ?? 'amqp://guest:guest@localhost:5672'],
+        urls: [resolveRabbitMqUrl() ?? 'amqp://guest:guest@localhost:5672'],
         queue: process.env.USER_QUEUE ?? 'user_queue',
         queueOptions: { durable: true },
         prefetchCount: 10,
@@ -124,7 +125,13 @@ async function bootstrap() {
     });
   }
 
-  const port = process.env.PORT ?? 8888;
+  // `??` does not fall back on an empty string, and dotenv loads `PORT=` (blank) as ''.
+  // Treat blank as the default and refuse anything that is not a valid TCP port.
+  const rawPort = process.env.PORT?.trim();
+  const port = rawPort ? Number(rawPort) : 4000;
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error(`PORT must be an integer between 0 and 65535, got "${rawPort}"`);
+  }
   await app.listen(port);
   Logger.log(`[USER] listening on port ${port}`, 'Bootstrap');
 }

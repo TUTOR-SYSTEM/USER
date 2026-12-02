@@ -2,11 +2,13 @@ import { Controller } from '@nestjs/common';
 import { MessagePattern, Payload } from '@nestjs/microservices';
 import {
   createManagedUserSchema,
+  createParentSchema,
   listManagedUsersQuerySchema,
   setManagedPasswordSchema,
   updateManagedStudentSchema,
   updateManagedUserSchema,
   type CreateManagedUserDto,
+  type CreateParentDto,
   type SetManagedPasswordDto,
   type ListManagedUsersQueryDto,
   type UpdateManagedStudentDto,
@@ -81,6 +83,15 @@ export class AdminRpcController {
     const { actor, rest } = splitRpcActor(payload);
     return this.adminService.createStudent(
       parseRpcPayload<CreateManagedUserDto>(createManagedUserSchema, rest),
+      actor,
+    );
+  }
+
+  @MessagePattern('admin.createParent')
+  async createParent(@Payload() payload: CreateParentDto & RpcActorPayload) {
+    const { actor, rest } = splitRpcActor(payload);
+    return this.adminService.createParent(
+      parseRpcPayload<CreateParentDto>(createParentSchema, rest),
       actor,
     );
   }

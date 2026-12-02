@@ -28,6 +28,7 @@ import {
   checkUuidValid,
   compareData,
   generateRandomPassword,
+  notifyRecipients,
   sendAccountCreatedMail,
   pickFreeUsername,
   usernameBase,
@@ -138,7 +139,7 @@ function generateUserCode(): string {
 /** Row → list item for the paginated user list (UI `ApiManagedUser`). */
 function toListItem(row: {
   id: string;
-  email: string;
+  email: string | null;
   firstName: string;
   lastName: string;
   phone: string | null;
@@ -276,7 +277,7 @@ export class UserService {
     actor: UserActor,
   ): Promise<CreateUserResponseDto> {
     if (actor.role === 'ADMIN')
-      return this.createUserService(createUserDto, { sendCredentials: true });
+      return this.createUserService(createUserDto, { sendCredentials: true, actorId: actor.id });
     if (actor.role === 'TUTOR' && actor.id !== '') {
       // The student belongs to the tutor who created it: without `tutorId` the tutor could not
       // read or manage the account afterwards.
@@ -284,7 +285,7 @@ export class UserService {
         // `parentId` is dropped: parents are attached through the student surface, which applies the
         // tutor parent-sharing policy (`findParentForActor`).
         { ...createUserDto, role: 'STUDENT', tutorId: actor.id, parentId: undefined },
-        { sendCredentials: true },
+        { sendCredentials: true, actorId: actor.id },
       );
     }
     throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
@@ -299,7 +300,8 @@ export class UserService {
     {
       emailVerified = false,
       sendCredentials = false,
-    }: { emailVerified?: boolean; sendCredentials?: boolean } = {},
+      actorId = '',
+    }: { emailVerified?: boolean; sendCredentials?: boolean; actorId?: string } = {},
   ): Promise<CreateUserResponseDto> {
     const { firstName, lastName, password, username } = createUserDto;
     const email = normalizeEmail(createUserDto.email);
@@ -368,6 +370,24 @@ export class UserService {
           displayName: firstName,
           password: plainPassword,
         });
+        // Báo tài khoản mới (và phụ huynh được liên kết, nếu có). Best-effort.
+        await Promise.all([
+          notifyRecipients(this.rmqProducer, {
+            senderId: actorId,
+            recipients: [user.id],
+            type: 'SYSTEM',
+            title: 'Tài khoản của bạn đã được tạo',
+            content: 'Tài khoản của bạn đã được tạo. Vui lòng đăng nhập và đổi mật khẩu lần đầu.',
+            studentRecipients: role === 'STUDENT',
+          }),
+          notifyRecipients(this.rmqProducer, {
+            senderId: actorId,
+            recipients: [createUserDto.parentId],
+            type: 'STUDENT',
+            title: `Con của bạn, ${firstName} ${lastName}, đã có tài khoản`,
+            content: `Tài khoản học sinh ${firstName} ${lastName} đã được tạo và liên kết với bạn.`,
+          }),
+        ]);
       }
 
       return { message: 'User created successfully', data: omitPassword(user) };
@@ -386,6 +406,21 @@ export class UserService {
       throw new BadRequestException(ERROR_MESSAGES.USER_ID_MUST_BE_UUID);
 
     const updated = await this.userRepo.update(id, { emailVerified });
+    if (!updated) {
+      throw new BadRequestException(ERROR_MESSAGES.USER_NOT_FOUND);
+    }
+    return omitPassword(updated);
+  }
+
+  /**
+   * Stores the Google account id after a Google sign-in. Internal write: the self-update path
+   * forbids `googleId` for the user, so the link is only set here, by the auth flow.
+   */
+  async linkGoogleIdService({ id, googleId }: { id: string; googleId: string }) {
+    if (!id || !checkUuidValid({ data: id }))
+      throw new BadRequestException(ERROR_MESSAGES.USER_ID_MUST_BE_UUID);
+
+    const updated = await this.userRepo.update(id, { googleId });
     if (!updated) {
       throw new BadRequestException(ERROR_MESSAGES.USER_NOT_FOUND);
     }
@@ -591,7 +626,7 @@ export class UserService {
     const jwtTokensConfig = getJwtTokensConfig(this.configService);
     const refreshToken = await signRefreshToken(
       this.jwtService,
-      { sub: userId, email: fresh.email, sid },
+      { sub: userId, email: fresh.email ?? '', sid },
       jwtTokensConfig,
     );
     const ttlSeconds = jwtTokensConfig.refreshExpiresIn;

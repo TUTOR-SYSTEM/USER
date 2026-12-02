@@ -110,6 +110,7 @@ describe('AuthService', () => {
       createUserService: jest.fn().mockResolvedValue({ message: 'ok', data: {} }),
       updateUserPasswordService: jest.fn().mockResolvedValue({}),
       setEmailVerifiedService: jest.fn().mockResolvedValue({ id: USER_ID, emailVerified: true }),
+      linkGoogleIdService: jest.fn().mockResolvedValue({}),
     };
     const config = { get: (key: string) => env[key] } as unknown as ConfigService;
     service = new AuthService(
@@ -589,16 +590,44 @@ describe('AuthService', () => {
   });
 
   describe('OAuth sign-in', () => {
-    it('refuses to hand over an ADMIN/TUTOR/PARENT account with the generic credentials error', async () => {
+    it('signs in an ADMIN/TUTOR/PARENT account via Google and keeps its password', async () => {
       userService.getUserByField.mockResolvedValue([user({ role: 'TUTOR', emailVerified: false })]);
-      await expect(
-        service.googleLoginService({
-          email: 'tutor@b.test',
-          firstName: 'T',
-          lastName: 'U',
-        } as never),
-      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
+      await service.googleLoginService({
+        email: 'tutor@b.test',
+        firstName: 'T',
+        lastName: 'U',
+      } as never);
       expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      expect(userService.setEmailVerifiedService).toHaveBeenCalledWith({
+        id: USER_ID,
+        emailVerified: true,
+      });
+    });
+
+    it('signs in an existing account via Facebook without verifying the email or touching the password', async () => {
+      userService.getUserByField.mockResolvedValue([user({ role: 'PARENT', emailVerified: false })]);
+      await service.facebookLoginService({
+        email: 'parent@b.test',
+        firstName: 'P',
+        lastName: 'U',
+      } as never);
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      expect(userService.setEmailVerifiedService).not.toHaveBeenCalled();
+    });
+
+    it('creates a new social account as TUTOR', async () => {
+      userService.getUserByField
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([user({ role: 'TUTOR' })]);
+      await service.googleLoginService({
+        email: 'new@b.test',
+        firstName: 'N',
+        lastName: 'U',
+      } as never);
+      expect(userService.createUserService).toHaveBeenCalledWith(
+        expect.objectContaining({ role: 'TUTOR' }),
+        expect.anything(),
+      );
     });
 
     it('replaces the squatter password of an unverified STUDENT before issuing tokens', async () => {
@@ -617,6 +646,63 @@ describe('AuthService', () => {
         id: USER_ID,
         emailVerified: true,
       });
+    });
+
+    it('stores the Google id on a newly created account', async () => {
+      userService.getUserByField
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([user({ googleId: null })]);
+      await service.googleLoginService({
+        email: 'new@example.test',
+        firstName: 'N',
+        lastName: 'G',
+        googleId: 'google-sub-1',
+      } as never);
+      expect(userService.linkGoogleIdService).toHaveBeenCalledWith({
+        id: USER_ID,
+        googleId: 'google-sub-1',
+      });
+    });
+
+    it('stores the Google id on an existing verified STUDENT that has none yet', async () => {
+      userService.getUserByField.mockResolvedValueOnce([user({ emailVerified: true, googleId: null })]);
+      await service.googleLoginService({
+        email: 'student@example.test',
+        firstName: 'A',
+        lastName: 'B',
+        googleId: 'google-sub-2',
+      } as never);
+      expect(userService.linkGoogleIdService).toHaveBeenCalledWith({
+        id: USER_ID,
+        googleId: 'google-sub-2',
+      });
+    });
+
+    it('does not rewrite the Google id when it is already the same', async () => {
+      userService.getUserByField.mockResolvedValueOnce([user({ emailVerified: true, googleId: 'google-sub-3' })]);
+      await service.googleLoginService({
+        email: 'student@example.test',
+        firstName: 'A',
+        lastName: 'B',
+        googleId: 'google-sub-3',
+      } as never);
+      expect(userService.linkGoogleIdService).not.toHaveBeenCalled();
+    });
+
+    it('refuses an account already bound to a different Google id, without touching the password', async () => {
+      userService.getUserByField.mockResolvedValueOnce([
+        user({ emailVerified: false, googleId: 'google-other' }),
+      ]);
+      await expect(
+        service.googleLoginService({
+          email: 'student@example.test',
+          firstName: 'A',
+          lastName: 'B',
+          googleId: 'google-sub-4',
+        } as never),
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      expect(userService.linkGoogleIdService).not.toHaveBeenCalled();
     });
   });
 });

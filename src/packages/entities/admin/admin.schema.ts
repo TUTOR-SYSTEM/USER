@@ -9,6 +9,29 @@ import { managedPasswordSchema } from '../auth/password.schema';
  * only cover the profile/credential fields the admin may set.
  */
 
+/** Create a parent account — email OR phone is required (email omitted → placeholder address). */
+export const createParentSchema = z
+  .object({
+    email: z.string().trim().email({ message: 'Invalid email address' }).optional(),
+    firstName: z
+      .string({ message: 'First name is required' })
+      .trim()
+      .min(2, { message: 'First name must be at least 2 characters' })
+      .max(100, { message: 'First name must be at most 100 characters' }),
+    lastName: z
+      .string({ message: 'Last name is required' })
+      .trim()
+      .min(2, { message: 'Last name must be at least 2 characters' })
+      .max(100, { message: 'Last name must be at most 100 characters' }),
+    password: managedPasswordSchema.optional(),
+    phone: z.string().trim().min(1).max(20, { message: 'Phone must be at most 20 characters' }).optional(),
+  })
+  .strict()
+  .refine((d) => !!d.email || !!d.phone, {
+    message: 'Email or phone is required',
+    path: ['phone'],
+  });
+
 /** Create a tutor or student account. */
 export const createManagedUserSchema = z
   .object({

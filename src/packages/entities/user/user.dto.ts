@@ -31,7 +31,7 @@ export type ChangePasswordValues = {
 export type User = {
   id: string;
   userCode: string | null;
-  email: string;
+  email: string | null;
   username: string;
   firstName: string;
   lastName: string;
@@ -42,6 +42,7 @@ export type User = {
   emailVerified: boolean;
   mustChangePassword: boolean;
   role: string | null;
+  googleId?: string | null;
   gradesId: string[];
   createdAt: Date;
   updatedAt: Date;
@@ -73,7 +74,7 @@ export type CreateUserResponseDto = {
 /** One row of the paginated user list (UI `ApiManagedUser`). */
 export type ManagedUserListItem = {
   id: string;
-  email: string;
+  email: string | null;
   firstName: string;
   lastName: string;
   phone: string | null;

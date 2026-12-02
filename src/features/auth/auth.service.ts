@@ -328,12 +328,13 @@ export class AuthService {
    * awaited: a token must never be handed out for a session that did not get recorded.
    */
   private async issueTokens(user: User, sid: string): Promise<LoginResponseDto> {
-    const payload = { sub: user.id, email: user.email, role: user.role as JwtUserRole };
+    // JWT claim stays a string: accounts without an email (phone-only parents) carry ''.
+    const payload = { sub: user.id, email: user.email ?? '', role: user.role as JwtUserRole };
     const [accessToken, refreshToken] = await Promise.all([
       signAccessToken(this.jwtService, { ...payload, sid }, this.jwtTokensConfig),
       signRefreshToken(
         this.jwtService,
-        { sub: user.id, email: user.email, sid },
+        { sub: user.id, email: user.email ?? '', sid },
         this.jwtTokensConfig,
       ),
     ]);
@@ -361,7 +362,7 @@ export class AuthService {
       refreshToken,
       user: {
         id: user.id,
-        email: user.email,
+        email: user.email ?? '',
         userCode: user.userCode,
         username: user.username,
         mustChangePassword: user.mustChangePassword,
@@ -401,9 +402,10 @@ export class AuthService {
    */
   private async sendVerifyEmail(user: {
     id: string;
-    email: string;
+    email: string | null;
     firstName: string;
   }): Promise<void> {
+    if (!user.email) return;
     try {
       const jti = randomUUID();
       await this.rmqProducer.send('redis.set', {
@@ -422,10 +424,9 @@ export class AuthService {
   }
 
   /**
-   * Finds the user by email or auto-registers them as STUDENT (Google/Facebook sign-in). An
-   * existing account is only reused when it is a STUDENT: social sign-in must never hand over an
-   * ADMIN/TUTOR/PARENT account that happens to share the provider's email. The refusal uses the
-   * generic credentials error so it does not reveal that the account exists or its role.
+   * Finds the user by email or auto-registers them as TUTOR (Google/Facebook sign-in). An existing
+   * account is reused with whatever role it already has. Only a Google-proven email may change that
+   * account (mark verified, bind the Google id); a Facebook sign-in just signs in.
    *
    * Pre-hijack guard: an existing STUDENT whose email was never verified may have been registered
    * by someone else with that email. The provider has now proven ownership of the email, so the
@@ -438,23 +439,30 @@ export class AuthService {
       firstName: string;
       lastName: string;
     },
-    { emailProven = true }: { emailProven?: boolean } = {},
+    { emailProven = true, googleId }: { emailProven?: boolean; googleId?: string } = {},
   ): Promise<User> {
     const email = normalizeEmail(profile.email);
     const [existing] = await this.userService.getUserByField({ field: 'email', value: email });
     if (existing) {
-      // A provider that does not prove the email must never hand over an existing account.
-      if (existing.role !== 'STUDENT' || !emailProven) {
+      // An account already bound to another Google id must not be handed over to this one.
+      if (googleId && existing.googleId && existing.googleId !== googleId) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
       }
-      if (existing.emailVerified) return existing;
+      // Unproven email (Facebook): sign in to the existing account as it is — never mark the email
+      // verified or touch the password on the strength of an address the provider did not confirm.
+      if (!emailProven) return existing;
+      if (existing.emailVerified) return this.linkGoogleId(existing, googleId);
 
-      await this.userService.updateUserPasswordService({
-        id: existing.id,
-        password: randomUUID(),
-      });
+      // Pre-hijack guard applies to self-registered STUDENT accounts only. Accounts of other roles are
+      // created by an admin/tutor, so their password is not a squatter's and must stay as set.
+      if (existing.role === 'STUDENT') {
+        await this.userService.updateUserPasswordService({
+          id: existing.id,
+          password: randomUUID(),
+        });
+      }
       await this.userService.setEmailVerifiedService({ id: existing.id, emailVerified: true });
-      return { ...existing, emailVerified: true };
+      return this.linkGoogleId({ ...existing, emailVerified: true }, googleId);
     }
 
     await this.userService.createUserService(
@@ -463,13 +471,21 @@ export class AuthService {
         password: randomUUID(),
         firstName: profile.firstName,
         lastName: profile.lastName,
-        role: 'STUDENT',
+        // A new social account is a TUTOR by default; an existing account keeps the role it has.
+        role: 'TUTOR',
       },
       { emailVerified: emailProven },
     );
     const [created] = await this.userService.getUserByField({ field: 'email', value: email });
     if (!created) throw new BadRequestException(ERROR_MESSAGES.FAILED_TO_CREATE_USER);
-    return created;
+    return this.linkGoogleId(created, googleId);
+  }
+
+  /** Binds the Google id the first time the account signs in with Google. */
+  private async linkGoogleId(user: User, googleId: string | undefined): Promise<User> {
+    if (!googleId || user.googleId === googleId) return user;
+    await this.userService.linkGoogleIdService({ id: user.id, googleId });
+    return { ...user, googleId };
   }
 
   /** Public registration always creates a STUDENT. TUTOR/ADMIN accounts are created by an admin. */
@@ -518,7 +534,7 @@ export class AuthService {
     return {
       user: {
         id: createdUser.id,
-        email: createdUser.email,
+        email: createdUser.email ?? email,
         username: createdUser.username,
         firstName: createdUser.firstName,
         lastName: createdUser.lastName,
@@ -629,7 +645,9 @@ export class AuthService {
   }
 
   async googleLoginService(profile: GoogleProfile): Promise<LoginResponseDto> {
-    return this.issueLoginResponse(await this.findOrCreateOAuthUser(profile));
+    return this.issueLoginResponse(
+      await this.findOrCreateOAuthUser(profile, { googleId: profile.googleId }),
+    );
   }
 
   // Reset flow = a 6-digit one-time code. Only a salted hash is stored in third-service's Redis
@@ -646,7 +664,12 @@ export class AuthService {
     );
     // Same response and timing whether or not the email exists: the mail goes out in the background.
     // A deactivated account or a placeholder address gets no code (no mailbox to deliver it to).
-    if (user && user.isActive !== false && !user.email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)) {
+    if (
+      user &&
+      user.isActive !== false &&
+      user.email &&
+      !user.email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)
+    ) {
       this.sendPasswordResetOtp(user).catch((error: unknown) =>
         this.logger.warn(`Failed to send reset code to user ${user.id}`, error),
       );
@@ -667,7 +690,8 @@ export class AuthService {
    * Issues a new code, replacing any previous one (so only the latest email works). The stored
    * record carries its own `codeId`, so the attempt counter of an old code never affects a new one.
    */
-  private async sendPasswordResetOtp(user: { id: string; email: string; firstName: string }) {
+  private async sendPasswordResetOtp(user: { id: string; email: string | null; firstName: string }) {
+    if (!user.email) return;
     const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const salt = randomBytes(16).toString('hex');
     const record: ResetPasswordOtpRecord = {
@@ -862,6 +886,7 @@ export class AuthService {
       user &&
       user.isActive !== false &&
       !user.emailVerified &&
+      user.email &&
       !user.email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)
     ) {
       await this.sendVerifyEmail(user);
