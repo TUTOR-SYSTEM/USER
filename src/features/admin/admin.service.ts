@@ -11,6 +11,7 @@ import { ERROR_MESSAGES } from 'src/data/constants';
 import { randomUUID } from 'node:crypto';
 import type {
   CreateManagedUserDto,
+  CreateParentDto,
   ListManagedUsersQueryDto,
   UpdateManagedUserDto,
   UpdateManagedStudentDto,
@@ -22,6 +23,7 @@ import {
   hashData,
   pickFreeUsername,
   revokeAllUserSessions,
+  notifyRecipients,
   sendAccountCreatedMail,
   usernameBase,
 } from '@packages/helpers';
@@ -30,6 +32,12 @@ import type { UserActor } from '../user/user.service';
 import { AdminRepository, type ManagedRole } from './admin.repository';
 
 type TutorStudentSummary = { id: string; firstName: string; lastName: string };
+
+const CREATED_ACCOUNT_TITLE: Record<ManagedRole, string> = {
+  TUTOR: 'Tài khoản gia sư của bạn đã được tạo',
+  PARENT: 'Tài khoản phụ huynh của bạn đã được tạo',
+  STUDENT: 'Tài khoản học sinh của bạn đã được tạo',
+};
 
 @Injectable()
 export class AdminService {
@@ -46,7 +54,7 @@ export class AdminService {
   // ─── Tutors ────────────────────────────────────────────────────────
   async createTutor(dto: CreateManagedUserDto, actor: UserActor) {
     this.assertAdmin(actor);
-    return this.createManagedUser(dto, 'TUTOR');
+    return this.createManagedUser(dto, 'TUTOR', actor);
   }
 
   async listTutors(query: ListManagedUsersQueryDto, actor: UserActor) {
@@ -85,6 +93,11 @@ export class AdminService {
   }
 
   // ─── Parents ───────────────────────────────────────────────────────
+  async createParent(dto: CreateParentDto, actor: UserActor) {
+    this.assertAdmin(actor);
+    return this.createManagedUser(dto, 'PARENT', actor);
+  }
+
   async listParents(query: ListManagedUsersQueryDto, actor: UserActor) {
     this.assertAdmin(actor);
     return this.listManagedUsers('PARENT', query);
@@ -116,7 +129,7 @@ export class AdminService {
   // ─── Students ──────────────────────────────────────────────────────
   async createStudent(dto: CreateManagedUserDto, actor: UserActor) {
     this.assertAdmin(actor);
-    return this.createManagedUser(dto, 'STUDENT');
+    return this.createManagedUser(dto, 'STUDENT', actor);
   }
 
   async listStudents(query: ListManagedUsersQueryDto, actor: UserActor) {
@@ -194,18 +207,26 @@ export class AdminService {
   }
 
   // ─── Shared implementation ─────────────────────────────────────────
-  private async createManagedUser(dto: CreateManagedUserDto, role: ManagedRole) {
-    this.logger.log(`Admin creating a ${role} account (${dto.email})`);
+  private async createManagedUser(
+    dto: Omit<CreateManagedUserDto, 'email' | 'isActive'> & { email?: string; isActive?: boolean },
+    role: ManagedRole,
+    actor: UserActor,
+  ) {
+    this.logger.log(`Admin creating a ${role} account`);
 
-    const email = dto.email.trim().toLowerCase();
-    const [existingByEmail] = await this.adminRepository.findByEmail(email);
-    if (existingByEmail) {
-      throw this.fieldConflict('email', ERROR_MESSAGES.EMAIL_EXISTS);
+    const typedEmail = dto.email?.trim().toLowerCase();
+    if (typedEmail) {
+      const [existingByEmail] = await this.adminRepository.findByEmail(typedEmail);
+      if (existingByEmail) {
+        throw this.fieldConflict('email', ERROR_MESSAGES.EMAIL_EXISTS);
+      }
     }
 
     const username = dto.username?.trim()
       ? await this.ensureUniqueUsername(dto.username.trim())
       : await this.generateUsername(dto.firstName, dto.lastName);
+    // Phone-only parent: no email, so no account mail is sent.
+    const email = typedEmail || null;
 
     const userCode = role === 'TUTOR' ? await this.generateUniqueUserCode() : undefined;
     const plainPassword = dto.password ?? generateRandomPassword();
@@ -230,13 +251,23 @@ export class AdminService {
       role,
       ...(userCode ? { userCode } : {}),
     });
-    await sendAccountCreatedMail(this.rmqProducer, {
-      userId: created.id,
-      email,
-      username,
-      displayName: dto.firstName,
-      password: plainPassword,
+    await notifyRecipients(this.rmqProducer, {
+      senderId: actor.id,
+      recipients: [created.id],
+      type: 'SYSTEM',
+      title: CREATED_ACCOUNT_TITLE[role],
+      content: 'Tài khoản của bạn đã được tạo. Vui lòng đăng nhập và đổi mật khẩu lần đầu.',
+      studentRecipients: role === 'STUDENT',
     });
+    if (email) {
+      await sendAccountCreatedMail(this.rmqProducer, {
+        userId: created.id,
+        email,
+        username,
+        displayName: dto.firstName,
+        password: plainPassword,
+      });
+    }
     return this.mapRow(created);
   }
 
