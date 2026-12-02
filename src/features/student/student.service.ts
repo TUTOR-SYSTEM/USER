@@ -22,6 +22,7 @@ import {
   checkUuidValid,
   generateCode,
   generateRandomPassword,
+  notifyRecipients,
   sendAccountCreatedMail,
   hashData,
   pickFreeUsername,
@@ -45,7 +46,7 @@ function toTutorSummary(
     firstName: string;
     lastName: string;
     userCode: string | null;
-    email: string;
+    email: string | null;
     phone: string | null;
     avatar: string | null;
   } | null,
@@ -272,6 +273,33 @@ export class StudentService {
       password: studentPassword,
     });
 
+    // Báo học sinh, phụ huynh (mới hoặc đã liên kết) và gia sư quản lý (nếu người tạo là admin). Best-effort.
+    const studentName = `${firstName} ${lastName}`.trim();
+    await Promise.all([
+      notifyRecipients(this.rmqProducer, {
+        senderId: actor.id,
+        recipients: [studentData.id],
+        type: 'SYSTEM',
+        title: 'Tài khoản học sinh của bạn đã được tạo',
+        content: 'Vui lòng đăng nhập và đổi mật khẩu lần đầu.',
+        studentRecipients: true,
+      }),
+      notifyRecipients(this.rmqProducer, {
+        senderId: actor.id,
+        recipients: [parentId],
+        type: 'STUDENT',
+        title: `Con của bạn, ${studentName}, đã có tài khoản`,
+        content: `Tài khoản học sinh ${studentName} đã được tạo và liên kết với bạn.`,
+      }),
+      notifyRecipients(this.rmqProducer, {
+        senderId: actor.id,
+        recipients: [tutorId === actor.id ? null : tutorId],
+        type: 'TUTOR',
+        title: `Học sinh mới: ${studentName}`,
+        content: `Học sinh ${studentName} đã được gán cho bạn quản lý.`,
+      }),
+    ]);
+
     return omitPassword(student);
   }
 
@@ -381,7 +409,7 @@ export class StudentService {
       parents: parents.map((p) => ({
         ...p,
         // A placeholder address is an implementation detail, never shown as a real email.
-        email: p.email.endsWith('@no-email.local') ? null : p.email,
+        email: !p.email || p.email.endsWith('@no-email.local') ? null : p.email,
         createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : String(p.createdAt),
       })),
       pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
@@ -653,6 +681,13 @@ export class StudentService {
         username: newParent.parent.username,
         displayName: newParent.parent.firstName,
         password: newParent.password,
+      });
+      await notifyRecipients(this.rmqProducer, {
+        senderId: actor.id,
+        recipients: [newParent.parent.id],
+        type: 'STUDENT',
+        title: 'Tài khoản phụ huynh của bạn đã được tạo',
+        content: 'Tài khoản phụ huynh đã được tạo và liên kết với học sinh. Vui lòng đăng nhập và đổi mật khẩu lần đầu.',
       });
     }
     // An email change must not leave the parent's old sessions alive.
