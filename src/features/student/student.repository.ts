@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { GetStudentsQueryDto } from '@packages/entities/student';
 import { buildListWhereClause } from '@packages/helpers';
+import { MAX_SEARCH_TOKENS } from '@packages/helpers/queryList.helper';
 import { PrismaService } from '../../database/database.module';
 import { Prisma } from 'src/generated/prisma/client';
 
@@ -16,6 +17,7 @@ const parentSelect = {
   phone: true,
   avatar: true,
   relationship: true,
+  gender: true,
   userCode: true,
   address: true,
   district: true,
@@ -353,17 +355,42 @@ export class StudentRepository {
   }
 
   // todo : get and filter student ...
+  /**
+   * Tìm học sinh không dấu, không phân biệt hoa thường (BUG-H2): mỗi từ phải khớp mã/họ/tên.
+   * Dùng extension `unaccent` (migration gateway 0012).
+   */
+  private async findStudentIdsBySearch(search: string): Promise<string[]> {
+    const tokens = search.trim().split(/\s+/).slice(0, MAX_SEARCH_TOKENS);
+    const conditions = tokens.map((token) => {
+      const pattern = `%${token.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+      return Prisma.sql`(
+        unaccent(lower("userCode")) LIKE unaccent(lower(${pattern}))
+        OR unaccent(lower(first_name)) LIKE unaccent(lower(${pattern}))
+        OR unaccent(lower(last_name)) LIKE unaccent(lower(${pattern}))
+      )`;
+    });
+    const rows = await this.db.$queryRaw<{ id: string }[]>`
+      SELECT id FROM users WHERE role = 'STUDENT' AND ${Prisma.join(conditions, ' AND ')}`;
+    return rows.map((r) => r.id);
+  }
+
   async getAllStudents({ query }: { query: GetStudentsQueryDto }) {
-    const { page, limit, search, tutorId, gender, isActive } = query;
+    const { page, limit, search, tutorId, gender, isActive, classId } = query;
     const offset = (page - 1) * limit;
 
-    const where = buildListWhereClause<Prisma.UserWhereInput>({
-      search,
-      searchableColumns: {
-        userCode: { column: 'userCode' },
-        firstName: { column: 'firstName' },
-        lastName: { column: 'lastName' },
-      },
+    // Tìm kiếm không dấu: lấy id khớp rồi ràng buộc `id IN (...)` (xem findStudentIdsBySearch).
+    let searchStudentIds: string[] | undefined;
+    if (search?.trim()) searchStudentIds = await this.findStudentIdsBySearch(search);
+
+    // Lọc theo lớp: lấy id học sinh trong class_students rồi ràng buộc `id IN (...)`.
+    let classStudentIds: string[] | undefined;
+    if (classId) {
+      const rows = await this.db.$queryRaw<{ studentId: string }[]>`
+        SELECT cs.student_id AS "studentId" FROM class_students cs WHERE cs.class_id = ${classId}::uuid`;
+      classStudentIds = rows.map((r) => r.studentId);
+    }
+
+    const baseWhere = buildListWhereClause<Prisma.UserWhereInput>({
       filters: { role: 'STUDENT', tutorId, gender, isActive },
       filterColumns: {
         role: { column: 'role' },
@@ -372,6 +399,12 @@ export class StudentRepository {
         isActive: { column: 'isActive' },
       },
     });
+    const idFilters: Prisma.UserWhereInput[] = [];
+    if (classStudentIds) idFilters.push({ id: { in: classStudentIds } });
+    if (searchStudentIds) idFilters.push({ id: { in: searchStudentIds } });
+    const where: Prisma.UserWhereInput | undefined = idFilters.length
+      ? { AND: [baseWhere ?? {}, ...idFilters] }
+      : baseWhere;
 
     // The linked PARENT is selected alongside each student so the list carries full parent
     // contact info; the explicit select keeps the password hash out of the rows.

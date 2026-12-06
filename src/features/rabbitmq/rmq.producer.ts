@@ -86,7 +86,12 @@ function toRpcErrorPayload(raw: unknown): RpcErrorPayload {
   if (typeof raw === 'object' && raw !== null && !(raw instanceof Error)) {
     const obj = raw as Record<string, unknown>;
     if (typeof obj.message === 'string' || Array.isArray(obj.message)) {
-      return obj as RpcErrorPayload;
+      return {
+        statusCode: typeof obj.statusCode === 'number' ? obj.statusCode : undefined,
+        message: obj.message,
+        errors: obj.errors,
+        serviceName: typeof obj.serviceName === 'string' ? obj.serviceName : undefined,
+      };
     }
     // Not a real RPC error payload — e.g. an amqplib/amqp-connection-manager connection
     // failure shaped like `{ err: {}, url: '...' }` (wrong RABBITMQ_URL/credentials, broker
@@ -124,7 +129,9 @@ export class RmqProducer implements OnModuleDestroy {
 
   emit<TResult = unknown, TInput = unknown>(pattern: string, message: TInput): Promise<TResult> {
     const client = this.clients[resolveRmqTarget(pattern)];
-    const { record, headers } = withTraceHeaders(withRpcSignature(withIdentitySeal(message, pattern), pattern));
+    const { record, headers } = withTraceHeaders(
+      withRpcSignature(withIdentitySeal(message, pattern), pattern),
+    );
     this.logger.log(
       `[EMIT] ${pattern} correlationId=${headers[CORRELATION_ID_HEADER]} traceId=${headers[TRACE_ID_HEADER]}`,
     );
@@ -147,7 +154,9 @@ export class RmqProducer implements OnModuleDestroy {
     maxRetries: number = 2,
   ): Promise<TResponse> {
     const client = this.clients[resolveRmqTarget(pattern)];
-    const { record, headers } = withTraceHeaders(withRpcSignature(withIdentitySeal(message, pattern), pattern));
+    const { record, headers } = withTraceHeaders(
+      withRpcSignature(withIdentitySeal(message, pattern), pattern),
+    );
     const correlationId = headers[CORRELATION_ID_HEADER];
     const traceId = headers[TRACE_ID_HEADER];
     const totalStartTime = Date.now();

@@ -139,3 +139,8 @@
 - **Actor signature is bound to pattern and payload**: gateway adds `actorBind` (HMAC over `pattern`, `hashRpcPayload(payload)`, `actorSig`, `actorSigTs`) in `withActorSignature(message, pattern)`; `RpcActorBindingInterceptor` (first in `main.ts`, before the replay guard) answers 403 when it is missing or does not match. The payload hash skips the signature fields, uses sorted keys and ignores `undefined`. Keep `rpc-actor-signature.helper.ts` identical in both repos, and deploy both together. New acting RPCs need nothing extra: the producer binds every signed actor.
 - **`student.generateCode` needs a signed ADMIN/TUTOR actor** like the other acting RPCs; gateway forwards `actorId`/`actorRole`.
 - **Env vars read from `.env` can be blank**: dotenv loads `KEY=` as `''`, and `??` does not fall back on `''`. Read optional env values with `trim()` and a truthy check (see `PORT` in `src/main.ts`), and validate numeric ones (port 0–65535) at boot.
+- **OAuth callback URLs include the gateway `/api` prefix**: gateway sets `setGlobalPrefix('api')`, so every
+  Passport callback route is `/api/auth/<provider>/callback`. Google reads `GOOGLE_CALLBACK_URL`; Facebook reads
+  `FACEBOOK_CALLBACK_URL` and falls back to `${BACKEND_URL}/api/auth/facebook/callback`
+  (`facebookCallbackUrl` in `facebook.strategy.ts`). The URI must match the provider app's registered redirect URI
+  exactly. `src/packages/strategy/facebook.strategy.ts` is kept identical in `user` and `gateway`; keep it that way.

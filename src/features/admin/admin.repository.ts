@@ -154,9 +154,22 @@ export class AdminRepository {
     return this.db.user.findUnique({ where: { id }, select: publicColumns });
   }
 
-  /** Accounts pointing at `id` as tutor or parent (they would be cascade-deleted with it). */
+  /** Students pointing at `id` as their tutor or parent (cascade-deleted with it; blocks deletion). */
   async countLinkedUsers(id: string): Promise<number> {
-    return this.db.user.count({ where: { OR: [{ tutorId: id }, { parentId: id }] } });
+    return this.db.user.count({
+      where: { role: 'STUDENT', OR: [{ tutorId: id }, { parentId: id }] },
+    });
+  }
+
+  /**
+   * Clears `tutor_id` on non-student accounts (e.g. parents linked through tutor-link) that point
+   * at `tutorId`, so deleting the tutor does not cascade-delete them. Students are never touched.
+   */
+  async unlinkNonStudentsFromTutor(tutorId: string) {
+    return this.db.user.updateMany({
+      where: { tutorId, role: { not: 'STUDENT' } },
+      data: { tutorId: null, updatedAt: new Date() },
+    });
   }
 
   async deleteByIdAndRole(id: string, role: ManagedRole) {

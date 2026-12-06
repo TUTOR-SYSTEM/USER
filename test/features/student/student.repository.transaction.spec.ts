@@ -1,7 +1,34 @@
 import { StudentRepository } from 'src/features/student/student.repository';
 
-const parent = { id: 'p1', email: 'p@x.test', password: 'h', username: 'p', firstName: 'P', lastName: 'Q', userCode: 'PPPPPP', phone: null, relationship: null, gender: 'FEMALE' as const, tutorId: null };
-const student = { id: 's1', email: 's@x.test', password: 'h', username: 's', firstName: 'S', lastName: 'T', userCode: 'SSSSSS', phone: null, avatar: null, gender: null, dateOfBirth: null, school: null, parentId: 'p1', tutorId: null };
+const parent = {
+  id: 'p1',
+  email: 'p@x.test',
+  password: 'h',
+  username: 'p',
+  firstName: 'P',
+  lastName: 'Q',
+  userCode: 'PPPPPP',
+  phone: null,
+  relationship: null,
+  gender: 'FEMALE' as const,
+  tutorId: null,
+};
+const student = {
+  id: 's1',
+  email: 's@x.test',
+  password: 'h',
+  username: 's',
+  firstName: 'S',
+  lastName: 'T',
+  userCode: 'SSSSSS',
+  phone: null,
+  avatar: null,
+  gender: null,
+  dateOfBirth: null,
+  school: null,
+  parentId: 'p1',
+  tutorId: null,
+};
 
 describe('StudentRepository transactions', () => {
   const build = () => {

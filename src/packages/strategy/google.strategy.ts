@@ -28,7 +28,7 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
         configService.get<string>('GOOGLE_CLIENT_SECRET') || 'dev-missing-google-client-secret',
       callbackURL:
         configService.get<string>('GOOGLE_CALLBACK_URL') ||
-        'http://localhost:8888/auth/google/callback',
+        'http://localhost:8888/api/auth/google/callback',
       scope: ['email', 'profile'],
     });
   }

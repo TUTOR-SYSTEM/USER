@@ -49,6 +49,17 @@ export class UserRpcController {
     });
   }
 
+  @MessagePattern('user.getMyGrades')
+  async getMyGrades(@Payload() payload: { userId: string } & RpcActorPayload) {
+    const { actor, rest } = splitRpcActor(payload);
+    // Self-service only: reading another account's grades requires no route here (an ADMIN can
+    // still ask for its own id). Matches the changePassword/logout actor checks.
+    if (actor.id === '' || actor.id !== rest.userId) {
+      throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
+    }
+    return this.userService.getMyGradesService(rest.userId);
+  }
+
   @MessagePattern('user.getUserByField')
   async getUserByField(@Payload() payload: UserDataFieldDto & RpcActorPayload) {
     const { actor, rest } = splitRpcActor(payload);

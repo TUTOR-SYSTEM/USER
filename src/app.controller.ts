@@ -49,7 +49,7 @@ export class AppController {
   }
 
   @MessagePattern('kafka.send')
-  async handleKafkaSend(@Payload() data: unknown) {
+  handleKafkaSend(@Payload() data: unknown) {
     const startTime = Date.now();
     const requestId = `user-${Date.now()}-${Math.random().toString(36).substring(7)}`;
 
@@ -87,7 +87,7 @@ export class AppController {
 
       const processingDuration = Date.now() - startTime;
       this.logger.log(
-        `[RESPONSE-READY] requestId=${requestId} kafka.send -> gateway, duration=${processingDuration}ms, response=${JSON.stringify(response)}`,
+        `[RESPONSE-READY] requestId=${requestId} kafka.send -> gateway, duration=${processingDuration}ms, responseShape=${describePayload(response)}`,
       );
 
       return response;
@@ -103,16 +103,14 @@ export class AppController {
   }
 
   /**
-   * Database health. Counts only: it never loads user rows, and it returns no personal data
-   * (the old `fetchData` sample of user emails is gone).
+   * Database health. Runs a constant query only: it never loads user rows, and it returns no
+   * personal data or row counts (an unauthenticated publisher must not learn account statistics).
    */
   @MessagePattern('health.postgres')
   async checkPostgresHealth(): Promise<unknown> {
     this.logger.log('[HEALTH] Checking PostgreSQL connection');
     try {
-      const groups = await this.db.user.groupBy({ by: ['role'], _count: { _all: true } });
-      const count = (role: string) => groups.find((g) => g.role === role)?._count._all ?? 0;
-      const totalUsers = groups.reduce((sum, g) => sum + g._count._all, 0);
+      await this.db.$queryRaw`SELECT 1`;
 
       return {
         status: 'healthy',
@@ -120,15 +118,6 @@ export class AppController {
         connection: 'connected',
         timestamp: new Date().toISOString(),
         message: 'Database connection is healthy',
-        stats: {
-          totalUsers,
-          byRole: {
-            admin: count('ADMIN'),
-            tutor: count('TUTOR'),
-            student: count('STUDENT'),
-            parent: count('PARENT'),
-          },
-        },
       };
     } catch (error) {
       this.logger.error(`[HEALTH] PostgreSQL connection failed: ${error}`);

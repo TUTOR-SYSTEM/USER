@@ -294,9 +294,8 @@ export class AuthService {
     identifier: string,
     user: User | undefined,
     password: string,
-    unknownMessage: string,
   ): Promise<User> {
-    const verified = await this.verifyCredentials(user, password, unknownMessage);
+    const verified = await this.verifyCredentials(user, password);
     this.clearLoginFailures(identifier);
     return verified;
   }
@@ -307,18 +306,11 @@ export class AuthService {
    * user codes exist. Each branch still runs one bcrypt compare (a dummy hash when there is no
    * password to check), so the response time does not reveal it either.
    */
-  private async verifyCredentials(
-    user: User | undefined,
-    password: string,
-    unknownMessage: string,
-  ): Promise<User> {
+  private async verifyCredentials(user: User | undefined, password: string): Promise<User> {
     const hash = user?.password ?? (await (this.dummyHash ??= hashData('dummy-password')));
     const matches = await compareData(password, hash);
-    if (!user) {
-      throw new UnauthorizedException(unknownMessage);
-    }
-    if (!user.password || !matches) {
-      throw new UnauthorizedException(ERROR_MESSAGES.INVALID_PASSWORD);
+    if (!user || !user.password || !matches) {
+      throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
     }
     return user;
   }
@@ -439,22 +431,26 @@ export class AuthService {
       firstName: string;
       lastName: string;
     },
-    { emailProven = true, googleId }: { emailProven?: boolean; googleId?: string } = {},
+    { googleId, facebookId }: { googleId?: string; facebookId?: string } = {},
   ): Promise<User> {
     const email = normalizeEmail(profile.email);
     const [existing] = await this.userService.getUserByField({ field: 'email', value: email });
     if (existing) {
-      // An account already bound to another Google id must not be handed over to this one.
+      // An account already bound to another provider id must not be handed over to this one.
       if (googleId && existing.googleId && existing.googleId !== googleId) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
       }
-      // Unproven email (Facebook): sign in to the existing account as it is — never mark the email
-      // verified or touch the password on the strength of an address the provider did not confirm.
-      if (!emailProven) return existing;
-      if (existing.emailVerified) return this.linkGoogleId(existing, googleId);
+      if (facebookId && existing.facebookId && existing.facebookId !== facebookId) {
+        throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
+      }
+      if (existing.emailVerified) {
+        return this.linkProviderIds(existing, { googleId, facebookId });
+      }
 
       // Pre-hijack guard applies to self-registered STUDENT accounts only. Accounts of other roles are
       // created by an admin/tutor, so their password is not a squatter's and must stay as set.
+      // Both providers only hand over a confirmed address, so the same guard applies to Google and
+      // Facebook; an unverified STUDENT must never keep the squatter's password on provider login.
       if (existing.role === 'STUDENT') {
         await this.userService.updateUserPasswordService({
           id: existing.id,
@@ -462,7 +458,7 @@ export class AuthService {
         });
       }
       await this.userService.setEmailVerifiedService({ id: existing.id, emailVerified: true });
-      return this.linkGoogleId({ ...existing, emailVerified: true }, googleId);
+      return this.linkProviderIds({ ...existing, emailVerified: true }, { googleId, facebookId });
     }
 
     await this.userService.createUserService(
@@ -474,18 +470,29 @@ export class AuthService {
         // A new social account is a TUTOR by default; an existing account keeps the role it has.
         role: 'TUTOR',
       },
-      { emailVerified: emailProven },
+      // The provider has proven ownership of the address for both Google and Facebook.
+      { emailVerified: true },
     );
     const [created] = await this.userService.getUserByField({ field: 'email', value: email });
     if (!created) throw new BadRequestException(ERROR_MESSAGES.FAILED_TO_CREATE_USER);
-    return this.linkGoogleId(created, googleId);
+    return this.linkProviderIds(created, { googleId, facebookId });
   }
 
-  /** Binds the Google id the first time the account signs in with Google. */
-  private async linkGoogleId(user: User, googleId: string | undefined): Promise<User> {
-    if (!googleId || user.googleId === googleId) return user;
-    await this.userService.linkGoogleIdService({ id: user.id, googleId });
-    return { ...user, googleId };
+  /** Binds the provider id(s) the first time the account signs in with that provider. */
+  private async linkProviderIds(
+    user: User,
+    { googleId, facebookId }: { googleId?: string; facebookId?: string },
+  ): Promise<User> {
+    let linked = user;
+    if (googleId && user.googleId !== googleId) {
+      await this.userService.linkGoogleIdService({ id: user.id, googleId });
+      linked = { ...linked, googleId };
+    }
+    if (facebookId && user.facebookId !== facebookId) {
+      await this.userService.linkFacebookIdService({ id: user.id, facebookId });
+      linked = { ...linked, facebookId };
+    }
+    return linked;
   }
 
   /** Public registration always creates a STUDENT. TUTOR/ADMIN accounts are created by an admin. */
@@ -602,12 +609,7 @@ export class AuthService {
       field: 'email',
       value: email,
     });
-    const user = await this.verifyCredentialsWithLockout(
-      identifier,
-      found,
-      loginDto.password,
-      ERROR_MESSAGES.EMAIL_NOT_REGISTERED,
-    );
+    const user = await this.verifyCredentialsWithLockout(identifier, found, loginDto.password);
 
     return this.issueLoginResponse(user);
   }
@@ -626,21 +628,17 @@ export class AuthService {
     });
 
     const found = rows.find((u) => u.role === dto.role);
-    const user = await this.verifyCredentialsWithLockout(
-      identifier,
-      found,
-      dto.password,
-      ERROR_MESSAGES.USER_CODE_NOT_FOUND,
-    );
+    const user = await this.verifyCredentialsWithLockout(identifier, found, dto.password);
 
     return this.issueLoginResponse(user);
   }
 
   // TODO: login with google account ...
   async facebookLoginService(profile: FacebookProfile): Promise<LoginResponseDto> {
-    // Facebook does not say whether the email is verified, so it is not trusted to link accounts.
+    // The strategy only accepts a Facebook-confirmed email, so the same pre-hijack guard as Google
+    // applies and the Facebook id is persisted for the account.
     return this.issueLoginResponse(
-      await this.findOrCreateOAuthUser(profile, { emailProven: false }),
+      await this.findOrCreateOAuthUser(profile, { facebookId: profile.facebookId }),
     );
   }
 
@@ -690,7 +688,11 @@ export class AuthService {
    * Issues a new code, replacing any previous one (so only the latest email works). The stored
    * record carries its own `codeId`, so the attempt counter of an old code never affects a new one.
    */
-  private async sendPasswordResetOtp(user: { id: string; email: string | null; firstName: string }) {
+  private async sendPasswordResetOtp(user: {
+    id: string;
+    email: string | null;
+    firstName: string;
+  }) {
     if (!user.email) return;
     const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const salt = randomBytes(16).toString('hex');

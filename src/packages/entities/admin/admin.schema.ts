@@ -24,7 +24,13 @@ export const createParentSchema = z
       .min(2, { message: 'Last name must be at least 2 characters' })
       .max(100, { message: 'Last name must be at most 100 characters' }),
     password: managedPasswordSchema.optional(),
-    phone: z.string().trim().min(1).max(20, { message: 'Phone must be at most 20 characters' }).optional(),
+    phone: z
+      .string()
+      .trim()
+      .min(1)
+      .max(20, { message: 'Phone must be at most 20 characters' })
+      .optional(),
+    gender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
   })
   .strict()
   .refine((d) => !!d.email || !!d.phone, {

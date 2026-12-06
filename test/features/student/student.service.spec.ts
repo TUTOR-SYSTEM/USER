@@ -364,6 +364,33 @@ describe('StudentService', () => {
       );
     });
 
+    it('derives the parent relationship from the gender when creating', async () => {
+      await service.create(
+        { studentName: 'A B', parentName: 'C D', parentGender: 'MALE' } as never,
+        TUTOR,
+      );
+      expect(repo.createStudentWithNewParent).toHaveBeenCalledWith(
+        expect.objectContaining({ gender: 'MALE', relationship: 'FATHER' }),
+        expect.anything(),
+      );
+    });
+
+    it('uses an explicit parentGender instead of the relationship default', async () => {
+      await service.create(
+        {
+          studentName: 'A B',
+          parentName: 'C D',
+          parentRelationship: 'FATHER',
+          parentGender: 'FEMALE',
+        } as never,
+        TUTOR,
+      );
+      expect(repo.createStudentWithNewParent).toHaveBeenCalledWith(
+        expect.objectContaining({ gender: 'FEMALE' }),
+        expect.anything(),
+      );
+    });
+
     it.each([
       ['FATHER', 'MALE'],
       ['MOTHER', 'FEMALE'],
@@ -385,7 +412,7 @@ describe('StudentService', () => {
         expect.objectContaining({
           email: expect.stringMatching(/@no-email\.local$/),
           phone: null,
-          relationship: null,
+          relationship: 'MOTHER',
           gender: 'FEMALE',
         }),
         expect.anything(),
@@ -542,6 +569,25 @@ describe('StudentService', () => {
         parentEmail: null,
         parentRelationship: null,
         parent: null,
+      });
+    });
+
+    it('hides synthetic @no-email.local addresses in the list and parent fields', async () => {
+      repo.getAllStudents.mockResolvedValue({
+        students: [
+          {
+            ...raw,
+            email: 'student@no-email.local',
+            parent: { ...raw, id: PARENT_ID, email: 'parent@no-email.local' },
+          },
+        ],
+        pagination: { total: 1, page: 1, limit: 10, totalPages: 1 },
+      });
+      const { students } = await service.findAll({ page: 1, limit: 10 } as never, ADMIN_ACTOR);
+      expect(students[0]).toMatchObject({
+        email: null,
+        parentEmail: null,
+        parent: expect.objectContaining({ email: null }),
       });
     });
 
@@ -777,6 +823,28 @@ describe('StudentService', () => {
       });
       // student row untouched because no student fields were sent
       expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('lets ADMIN set and clear the linked parent gender', async () => {
+      repo.findById.mockResolvedValue({ ...existing, parentId: PARENT_ID });
+      await service.update(STUDENT_ID, { parentGender: 'OTHER' } as never, ADMIN_ACTOR);
+      expect(repo.applyStudentUpdate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          parentUpdate: { id: PARENT_ID, data: { gender: 'OTHER', relationship: 'GUARDIAN' } },
+        }),
+      );
+      await service.update(STUDENT_ID, { parentGender: null } as never, ADMIN_ACTOR);
+      expect(repo.applyStudentUpdate).toHaveBeenLastCalledWith(
+        expect.objectContaining({ parentUpdate: { id: PARENT_ID, data: { gender: null } } }),
+      );
+    });
+
+    it('forbids a TUTOR from changing an existing parent gender', async () => {
+      repo.findById.mockResolvedValue({ ...existing, parentId: PARENT_ID, tutorId: TUTOR.id });
+      await expect(
+        service.update(STUDENT_ID, { parentGender: 'MALE' } as never, TUTOR),
+      ).rejects.toThrow();
+      expect(repo.applyStudentUpdate).not.toHaveBeenCalled();
     });
 
     it('does not call updateParent when a linked parent receives no effective parent change', async () => {

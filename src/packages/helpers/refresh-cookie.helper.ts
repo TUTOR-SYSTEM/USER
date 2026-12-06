@@ -4,8 +4,8 @@ import { getJwtTokensConfig } from '../configs/jwt-sign.config';
 
 /** Refresh token lives only in this httpOnly cookie; JS (and localStorage) never sees it. */
 export const REFRESH_COOKIE_NAME = 'refresh_token';
-/** Scoped to the auth routes that read or clear it (`/auth/refresh`, `/auth/logout`). */
-export const REFRESH_COOKIE_PATH = '/auth';
+/** Scoped to the auth routes that read or clear it (`/api/auth/refresh`, `/api/auth/logout`). */
+export const REFRESH_COOKIE_PATH = '/api/auth';
 
 /** `secure` cookies in production, or whenever `COOKIE_SECURE=true` is set explicitly. */
 export function isSecureCookie(): boolean {
