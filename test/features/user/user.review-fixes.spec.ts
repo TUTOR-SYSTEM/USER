@@ -83,7 +83,13 @@ describe('UserService review fixes', () => {
     it('links a student created by a TUTOR to that tutor', async () => {
       repo.findById.mockResolvedValue(row({ id: TUTOR_ID, role: 'TUTOR' }));
       await service.createUserByActorService(
-        { email: 'S@Example.com', password: 'Abcdef1!', firstName: 'A', lastName: 'B', role: 'ADMIN' } as never,
+        {
+          email: 'S@Example.com',
+          password: 'Abcdef1!',
+          firstName: 'A',
+          lastName: 'B',
+          role: 'ADMIN',
+        } as never,
         { id: TUTOR_ID, role: 'TUTOR' },
       );
       expect(repo.create).toHaveBeenCalledWith(
@@ -95,7 +101,13 @@ describe('UserService review fixes', () => {
       repo.findById.mockResolvedValue(row({ id: OTHER_ID, role: 'TUTOR' }));
       await expect(
         service.createUserByActorService(
-          { email: 's@example.com', password: 'Abcdef1!', firstName: 'A', lastName: 'B', parentId: OTHER_ID } as never,
+          {
+            email: 's@example.com',
+            password: 'Abcdef1!',
+            firstName: 'A',
+            lastName: 'B',
+            parentId: OTHER_ID,
+          } as never,
           ADMIN_ACTOR,
         ),
       ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_LINK_TARGET });
@@ -107,15 +119,23 @@ describe('UserService review fixes', () => {
     it('rejects a userCode already held by another account', async () => {
       repo.findUserCode.mockResolvedValue({ id: OTHER_ID });
       await expect(
-        service.updateUserService({ actor: ADMIN_ACTOR, id: USER_ID, data: { userCode: 'ABC123' } as never }),
+        service.updateUserService({
+          actor: ADMIN_ACTOR,
+          id: USER_ID,
+          data: { userCode: 'ABC123' } as never,
+        }),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(repo.update).not.toHaveBeenCalled();
     });
 
-    it('allows re-saving the account\'s own userCode', async () => {
+    it("allows re-saving the account's own userCode", async () => {
       repo.findById.mockResolvedValue(row({ userCode: 'OLD111' }));
       repo.findUserCode.mockResolvedValue({ id: USER_ID });
-      await service.updateUserService({ actor: ADMIN_ACTOR, id: USER_ID, data: { userCode: 'ABC123' } as never });
+      await service.updateUserService({
+        actor: ADMIN_ACTOR,
+        id: USER_ID,
+        data: { userCode: 'ABC123' } as never,
+      });
       expect(repo.update).toHaveBeenCalled();
     });
   });

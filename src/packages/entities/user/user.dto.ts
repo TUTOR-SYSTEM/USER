@@ -43,6 +43,7 @@ export type User = {
   mustChangePassword: boolean;
   role: string | null;
   googleId?: string | null;
+  facebookId?: string | null;
   gradesId: string[];
   createdAt: Date;
   updatedAt: Date;

@@ -39,24 +39,22 @@ describe('avatar URLs', () => {
 });
 
 describe('health.postgres', () => {
-  it('reports counts without loading user rows or returning personal data', async () => {
+  it('checks the connection with a constant query and returns no row data or counts', async () => {
     const db = {
+      $queryRaw: jest.fn().mockResolvedValue([{ '?column?': 1 }]),
       user: {
         findMany: jest.fn(),
-        groupBy: jest.fn().mockResolvedValue([
-          { role: 'ADMIN', _count: { _all: 1 } },
-          { role: 'STUDENT', _count: { _all: 4 } },
-        ]),
+        groupBy: jest.fn(),
       },
     };
     const controller = new AppController({} as never, {} as never, db as never);
     const result = (await controller.checkPostgresHealth()) as Record<string, unknown>;
 
+    expect(db.$queryRaw).toHaveBeenCalled();
     expect(db.user.findMany).not.toHaveBeenCalled();
-    expect(result).toMatchObject({
-      status: 'healthy',
-      stats: { totalUsers: 5, byRole: { admin: 1, tutor: 0, student: 4, parent: 0 } },
-    });
+    expect(db.user.groupBy).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ status: 'healthy', connection: 'connected' });
+    expect(result).not.toHaveProperty('stats');
     expect(JSON.stringify(result)).not.toContain('sampleUsers');
   });
 });

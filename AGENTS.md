@@ -6,7 +6,7 @@
 bun run compose:up      # Start Postgres (5433) + Redis (6380)
 cp .env.example .env    # Edit secrets before running
 bun run db:migrate      # Apply pending migrations
-bun run start:dev       # Dev server on :8888 with --watch
+bun run start:dev       # Dev server on :4001 with --watch
 ```
 
 **First-time setup** (or after dropping DB):
@@ -17,7 +17,7 @@ bun scripts/recreate-db.ts   # Drop → push schema → seed 3 accounts
 
 - **Runtime**: Bun (`bun run <script>`). Install deps with `npm install` (lockfile is npm's).
 - **No branch/PR conventions** — just commit directly.
-- **No CI pipeline** exists yet.
+- **CI**: `.gitlab-ci.yml` runs install → typecheck → lint → test → build on every branch; `develop` also deploys.
 
 ## Commands (non-obvious)
 
@@ -25,10 +25,10 @@ bun scripts/recreate-db.ts   # Drop → push schema → seed 3 accounts
 |---|---|
 | `bun run lint` / `bun run lint:check` | Flat ESLint config (`eslint.config.mjs`) with `projectService: true` (type-checked). Slow on first run. |
 | `bun run format` / `bun run format:check` | Prettier only. **ESLint has `prettier/prettier: off`** — run format separately from lint. |
-| `bun run test` | **Bun test** (all `*.spec.ts` in `src/` and `test/`). |
-| `bun run test:unit` | Bun test limited to `test/` dir. |
+| `bun run test` | **Jest** (all `*.spec.ts` in `src/` and `test/`). |
+| `bun run test:unit` | Jest limited to the `test/` dir. |
 | `bun run test:e2e` | Jest with `test/jest-e2e.json` config (only if Node is available — Bun cannot run Jest 29). |
-| `bun run test:cov` | Bun test with `--coverage` (`c8`-backed). |
+| `bun run test:cov` | Jest with coverage. |
 | `bun run db:push` | Push schema directly (dev only — skips migration review). |
 | `bun run db:seed:user` / `bun run db:seed:users-bulk` | Bun scripts using Prisma directly (`scripts/lib/prisma.ts`). |
 
@@ -59,11 +59,11 @@ Only `@packages/*` is aliased. Do not create new aliases.
 |---|---|
 | PostgreSQL | `5433` (default `5432`) |
 | Redis | `6380` (default `6379`) |
-| API server | `8888` |
+| API server | `4001` |
 
 ## Testing quirks
 
-- **Two test runners coexist**: Jest (`bun run test:e2e`) and Bun test (everything else). Write new unit tests as `*.spec.ts` (Bun test). E2E tests are `*.e2e-spec.ts` (Jest + Supertest).
+- **One runner**: Jest for unit and e2e tests. Write new unit tests as `*.spec.ts` and e2e tests as `*.e2e-spec.ts`.
 - Unit tests live in `test/` (co-located with source stubs also in `src/`). E2E tests in `test/`.
 - No DB fixtures or test containers exist — E2E tests currently only test the health endpoint.
 - **Jest 29 cannot run under Bun** (readonly `Error.prepareStackTrace`). Only the `test:e2e` script still uses Jest — requires Node.js.
@@ -79,7 +79,7 @@ Only `@packages/*` is aliased. Do not create new aliases.
 
 - `.env` is gitignored. Copy from `.env.example` and set `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` (UUID v4).
 - `DATABASE_URL` is used if set; otherwise built from `POSTGRES_*` vars.
-- JWT falls back: `JWT_ACCESS_SECRET` → `JWT_SECRET` → hardcoded dev secret.
+- JWT access secret falls back: `JWT_ACCESS_SECRET` → `JWT_SECRET`; there is **no hardcoded fallback**. `JWT_REFRESH_SECRET` is required.
 - Email is optional in dev: forgot-password returns 200; the 6-digit reset code is emailed by third-service (SMTP must be configured).
 
 ## Docker

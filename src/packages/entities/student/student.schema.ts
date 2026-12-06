@@ -42,6 +42,8 @@ export const createStudentSchema = z.object({
     .max(255, { message: 'Parent name must not over 255 character ...' })
     .optional(),
   parentRelationship: z.enum(['FATHER', 'MOTHER', 'GUARDIAN']).optional(),
+  // Giới tính phụ huynh; quan hệ được suy ra (MALE → FATHER, FEMALE → MOTHER, OTHER → GUARDIAN). Không gửi thì suy giới tính từ parentRelationship.
+  parentGender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
   parentPhone: z.string().max(20).optional(),
   parentEmail: z.string().trim().toLowerCase().email('Invalid parent email').optional(),
   // Gia sư quản lý. Bắt buộc khi ADMIN tạo; TUTOR thì luôn là chính mình (service quyết định).
@@ -70,6 +72,8 @@ export const updateStudentSchema = z.object({
   parentPhone: z.string().max(20).optional(),
   parentEmail: z.string().trim().toLowerCase().email('Invalid parent email').optional(),
   parentRelationship: z.enum(['FATHER', 'MOTHER', 'GUARDIAN']).optional(),
+  // Giới tính quyết định parentRelationship; null để xóa giới tính (quan hệ giữ nguyên).
+  parentGender: z.enum(['MALE', 'FEMALE', 'OTHER']).nullable().optional(),
   parentAddress: z.string().max(500).optional(),
   parentDistrict: z.string().max(30).optional(),
   parentProvince: z.string().max(30).optional(),
@@ -100,6 +104,8 @@ export const getStudentsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(10),
   search: z.string().trim().min(1).max(100).optional(),
   tutorId: z.string().uuid('Invalid tutor ID').optional(),
+  // Học sinh đang ở trong lớp này (class_students do tutor-service ghi trên cùng DB).
+  classId: z.string().uuid('Invalid class ID').optional(),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
   // `z.coerce.boolean()` treats the string "false" as truthy — use an explicit enum instead so
   // `?isActive=false` from the query string actually filters to inactive students.

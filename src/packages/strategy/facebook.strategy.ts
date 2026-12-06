@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, type Profile } from 'passport-facebook';
@@ -11,26 +11,45 @@ export type FacebookProfile = {
   avatar?: string;
 };
 
+/**
+ * Redirect URI Facebook returns to. The gateway sets a global `api` prefix, so the callback route is
+ * `/api/auth/facebook/callback`. Set FACEBOOK_CALLBACK_URL to override (it must match the app's
+ * "Valid OAuth Redirect URIs" exactly).
+ */
+function facebookCallbackUrl(config: ConfigService): string {
+  const explicit = config.get<string>('FACEBOOK_CALLBACK_URL')?.trim();
+  if (explicit) return explicit;
+  const backend = config.get<string>('BACKEND_URL')?.trim() || 'http://localhost:8888';
+  return `${backend}/api/auth/facebook/callback`;
+}
+
+/** Fails at boot when the Facebook app is not configured (no placeholder credentials). */
+function facebookOptions(config: ConfigService) {
+  const clientID = config.get<string>('FACEBOOK_APP_ID');
+  const clientSecret = config.get<string>('FACEBOOK_APP_SECRET');
+  if (!clientID || !clientSecret) {
+    throw new Error('FACEBOOK_APP_ID and FACEBOOK_APP_SECRET must be set');
+  }
+  return {
+    clientID,
+    clientSecret,
+    callbackURL: facebookCallbackUrl(config),
+    profileFields: ['id', 'emails', 'displayName', 'photos'],
+    scope: ['email'],
+  };
+}
+
 @Injectable()
 export class FacebookStrategy extends PassportStrategy(Strategy, 'facebook') {
   constructor(config: ConfigService) {
-    super({
-      clientID: config.get<string>('FACEBOOK_APP_ID')!,
-      clientSecret: config.get<string>('FACEBOOK_APP_SECRET')!,
-      callbackURL: config.get<string>('BACKEND_URL')
-        ? `${config.get('BACKEND_URL')}/auth/facebook/callback`
-        : 'http://localhost:8888/auth/facebook/callback',
-
-      profileFields: ['id', 'emails', 'displayName', 'photos'],
-
-      scope: ['email'],
-    });
+    super(facebookOptions(config));
   }
 
   validate(_accessToken: string, _refreshToken: string, profile: Profile): FacebookProfile {
+    // Facebook only returns emails the account has confirmed, so no verification flag is checked.
     const email = profile.emails?.[0]?.value;
     if (!email) {
-      throw new Error('Facebook account has no public email');
+      throw new BadRequestException('Facebook account has no public email');
     }
 
     return {

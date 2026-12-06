@@ -11,10 +11,16 @@ import {
 
 const SERVICE_NAME = 'user-service';
 
+/**
+ * Header values end up in log lines, so only a short, log-safe token is accepted. A publisher
+ * that injects newlines/ANSI (or any unexpected value) is treated as if the header was absent.
+ */
+const TRACE_HEADER_PATTERN = /^[A-Za-z0-9._-]{1,128}$/;
+
 function readHeader(headers: Record<string, unknown> | undefined, key: string): string | undefined {
   const value = headers?.[key];
-  if (Buffer.isBuffer(value)) return value.toString('utf8');
-  return typeof value === 'string' ? value : undefined;
+  const text = Buffer.isBuffer(value) ? value.toString('utf8') : value;
+  return typeof text === 'string' && TRACE_HEADER_PATTERN.test(text) ? text : undefined;
 }
 
 /**

@@ -109,7 +109,6 @@ describe('JwtAuthGuard', () => {
       ['undefined authorization', { authorization: undefined }],
       ['empty string', { authorization: '' }],
       ['basic scheme', { authorization: 'Basic abc' }],
-      ['lowercase bearer scheme', { authorization: 'bearer abc' }],
       ['bearer without token', { authorization: 'Bearer' }],
       ['bearer with trailing space only', { authorization: 'Bearer ' }],
     ])('rejects %s with Unauthorized', async (_label, headers) => {
@@ -117,6 +116,15 @@ describe('JwtAuthGuard', () => {
       const { ctx } = makeContext(headers);
       await expect(guard.canActivate(ctx)).rejects.toThrow(UnauthorizedException);
       expect(database.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('accepts a case-insensitive scheme and extra whitespace after it', async () => {
+      const { guard } = build({});
+      const { ctx, request } = makeContext({
+        authorization: `bearer   ${signToken(validPayload)}`,
+      });
+      await expect(guard.canActivate(ctx)).resolves.toBe(true);
+      expect(request.user).toMatchObject({ id: USER_ID });
     });
 
     it('rejects when neither JWT_ACCESS_SECRET nor JWT_SECRET is configured', async () => {
@@ -136,6 +144,12 @@ describe('JwtAuthGuard', () => {
         role: 'STUDENT',
         sid: SID,
       });
+    });
+
+    it('treats a blank JWT_ACCESS_SECRET as absent and falls back to JWT_SECRET', async () => {
+      const { guard } = build({ env: { JWT_ACCESS_SECRET: '', JWT_SECRET: SECRET } });
+      const { ctx } = makeContext(bearer(signToken(validPayload)));
+      await expect(guard.canActivate(ctx)).resolves.toBe(true);
     });
 
     it('prefers JWT_ACCESS_SECRET over JWT_SECRET', async () => {

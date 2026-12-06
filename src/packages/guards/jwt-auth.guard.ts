@@ -32,11 +32,9 @@ function bearerToken(authorization: string | undefined): string | undefined {
   if (!authorization || typeof authorization !== 'string') {
     return undefined;
   }
-  const [scheme, value] = authorization.split(' ');
-  if (scheme !== 'Bearer' || !value) {
-    return undefined;
-  }
-  return value;
+  // RFC 7235: the auth scheme is case-insensitive; tolerate more than one space after it.
+  const match = /^Bearer\s+(\S+)$/i.exec(authorization.trim());
+  return match?.[1];
 }
 
 const JWT_ROLES: readonly JwtUserRole[] = ['STUDENT', 'ADMIN', 'TUTOR', 'PARENT'];
@@ -96,9 +94,10 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Unauthorized ...');
     }
 
+    // Same resolution as the signer: trim blank values and only then fall back to JWT_SECRET.
     const accessSecret =
-      this.configService.get<string>('JWT_ACCESS_SECRET') ??
-      this.configService.get<string>('JWT_SECRET');
+      this.configService.get<string>('JWT_ACCESS_SECRET')?.trim() ||
+      this.configService.get<string>('JWT_SECRET')?.trim();
     if (!accessSecret) {
       throw new UnauthorizedException('Unauthorized ...');
     }

@@ -15,6 +15,11 @@ export default tseslint.config(
       '*.config.js',
       '*.config.cjs',
       '**/*.test.ts',
+      // The tsconfig project used by type-aware linting includes only `src/**` (rootDir is src),
+      // so spec files outside it would make every test file a parsing error. They are still
+      // type-checked by Jest/ts-jest; lint src separately.
+      '**/*.spec.ts',
+      'test/support/**',
       'src/packages/interfaces/**',
       'test/packages/interfaces/**',
       // Claude Code hook scripts live under .claude/ and are plain Node ESM, not part of the

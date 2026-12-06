@@ -45,6 +45,9 @@ describe('UserService', () => {
         lastName: data.lastName,
       })),
       update: jest.fn().mockResolvedValue(undefined),
+      updateStatusGuarded: jest.fn(),
+      updateGuarded: jest.fn(),
+      deleteGuarded: jest.fn(),
       updatePassword: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
       buildUserListConditions: jest.fn().mockReturnValue(undefined),
@@ -496,6 +499,45 @@ describe('UserService', () => {
       ).rejects.toMatchObject({
         message: ERROR_MESSAGES.USER_NOT_FOUND,
       });
+      expect(repo.delete).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('last-active-admin guard (atomic write)', () => {
+    it('uses updateStatusGuarded and refuses when the guarded recheck finds a conflict', async () => {
+      repo.findById.mockResolvedValue(row({ role: 'ADMIN' }));
+      repo.updateStatusGuarded.mockResolvedValue({ conflict: true });
+
+      await expect(
+        service.updateStatusUserService({ actor: ADMIN_ACTOR, id: USER_ID, isActive: false }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(repo.updateStatusGuarded).toHaveBeenCalledWith(USER_ID, false);
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('uses updateGuarded when an admin is demoted', async () => {
+      repo.findById.mockResolvedValue(row({ role: 'ADMIN' }));
+      repo.updateGuarded.mockResolvedValue({ conflict: true });
+
+      await expect(
+        service.updateUserService({
+          actor: ADMIN_ACTOR,
+          id: USER_ID,
+          data: { role: 'STUDENT' } as never,
+        }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(repo.updateGuarded).toHaveBeenCalled();
+      expect(repo.update).not.toHaveBeenCalled();
+    });
+
+    it('uses deleteGuarded for an admin and refuses the last one', async () => {
+      repo.findById.mockResolvedValue(row({ role: 'ADMIN' }));
+      repo.deleteGuarded.mockResolvedValue({ conflict: true });
+
+      await expect(
+        service.deleteUserByAdminService({ actor: ADMIN_ACTOR, id: USER_ID }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(repo.deleteGuarded).toHaveBeenCalledWith(USER_ID);
       expect(repo.delete).not.toHaveBeenCalled();
     });
   });

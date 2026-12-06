@@ -117,12 +117,13 @@ export class AdminService {
     this.assertAdmin(actor);
     this.assertUuid(id);
     await this.getManagedUser(id, 'PARENT');
+    // Revoke first: if Redis fails the password stays as it was, never changed with old sessions alive.
+    await revokeAllUserSessions(this.rmqProducer, id);
     await this.adminRepository.updateByIdAndRole(id, 'PARENT', {
       password: await hashData(password),
       // Mật khẩu do admin đặt là tạm thời: phụ huynh phải tự đặt lại khi đăng nhập.
       mustChangePassword: true,
     });
-    await revokeAllUserSessions(this.rmqProducer, id);
     return { id, passwordUpdated: true };
   }
 
@@ -228,7 +229,9 @@ export class AdminService {
     // Phone-only parent: no email, so no account mail is sent.
     const email = typedEmail || null;
 
-    const userCode = role === 'TUTOR' ? await this.generateUniqueUserCode() : undefined;
+    // TUTOR and PARENT need a login identifier: a phone-only parent has no email to sign in with.
+    const userCode =
+      role === 'TUTOR' || role === 'PARENT' ? await this.generateUniqueUserCode() : undefined;
     const plainPassword = dto.password ?? generateRandomPassword();
     const hashedPassword = await hashData(plainPassword);
 
@@ -383,6 +386,10 @@ export class AdminService {
     // users.tutor_id / users.parent_id cascade on delete — refuse while students are linked.
     if ((await this.adminRepository.countLinkedUsers(id)) > 0) {
       throw new ConflictException(ERROR_MESSAGES.USER_HAS_LINKED_ACCOUNTS);
+    }
+    // Parents linked to a tutor are not students: detach them first so they survive the cascade.
+    if (role === 'TUTOR') {
+      await this.adminRepository.unlinkNonStudentsFromTutor(id);
     }
     const deleted = await this.adminRepository.deleteByIdAndRole(id, role);
     if (!deleted) throw notFound();

@@ -32,6 +32,11 @@ import {
 import { RmqProducer } from '../rabbitmq/rmq.producer';
 import { randomUUID } from 'node:crypto';
 
+/** Placeholder address given to accounts created without an email; never shown as a real email. */
+const PLACEHOLDER_EMAIL_SUFFIX = '@no-email.local';
+const visibleEmail = (email: string | null | undefined): string | null =>
+  !email || email.endsWith(PLACEHOLDER_EMAIL_SUFFIX) ? null : email;
+
 /** Response shape never carries the password hash (repository `.returning()` returns full rows). */
 function omitPassword<T extends { password?: unknown }>(row: T): Omit<T, 'password'> {
   const safe: Partial<T> = { ...row };
@@ -84,6 +89,24 @@ function assertCanManage(actor: UserActor, student: { tutorId: string | null }):
   if (actor.role === 'TUTOR' && student.tutorId === actor.id) return;
   throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
 }
+
+/**
+ * Giới tính + quan hệ của PARENT mới. Giới tính gửi lên thắng và quan hệ được suy từ nó.
+ * Không gửi giới tính thì suy từ quan hệ (FATHER → MALE, còn lại FEMALE); quan hệ trống thì lấy theo giới tính.
+ */
+function parentGenderAndRelationship(dto: {
+  parentGender?: 'MALE' | 'FEMALE' | 'OTHER' | null;
+  parentRelationship?: 'FATHER' | 'MOTHER' | 'GUARDIAN' | null;
+}): { gender: 'MALE' | 'FEMALE' | 'OTHER'; relationship: string } {
+  const gender = dto.parentGender ?? (dto.parentRelationship === 'FATHER' ? 'MALE' : 'FEMALE');
+  const relationship = dto.parentGender
+    ? RELATIONSHIP_BY_GENDER[dto.parentGender]
+    : (dto.parentRelationship ?? RELATIONSHIP_BY_GENDER[gender]);
+  return { gender, relationship };
+}
+
+/** Quan hệ phụ huynh suy ra từ giới tính: MALE → FATHER, FEMALE → MOTHER, OTHER → GUARDIAN. */
+const RELATIONSHIP_BY_GENDER = { MALE: 'FATHER', FEMALE: 'MOTHER', OTHER: 'GUARDIAN' } as const;
 
 @Injectable()
 export class StudentService {
@@ -294,7 +317,8 @@ export class StudentService {
       notifyRecipients(this.rmqProducer, {
         senderId: actor.id,
         recipients: [tutorId === actor.id ? null : tutorId],
-        type: 'TUTOR',
+        // Thông báo về học sinh vào tab "Học sinh" (N2), không phải tab "Gia sư".
+        type: 'STUDENT',
         title: `Học sinh mới: ${studentName}`,
         content: `Học sinh ${studentName} đã được gán cho bạn quản lý.`,
       }),
@@ -352,8 +376,7 @@ export class StudentService {
       lastName,
       userCode: await this.generateUniqueCode(),
       phone: dto.parentPhone ?? null,
-      relationship: dto.parentRelationship ?? null,
-      gender: dto.parentRelationship === 'FATHER' ? 'MALE' : 'FEMALE',
+      ...parentGenderAndRelationship(dto),
       tutorId,
     };
     return { parent, password };
@@ -385,8 +408,7 @@ export class StudentService {
       lastName,
       userCode: await this.generateUniqueCode(),
       phone: dto.parentPhone ?? null,
-      relationship: dto.parentRelationship ?? null,
-      gender: dto.parentRelationship === 'FATHER' ? 'MALE' : 'FEMALE',
+      ...parentGenderAndRelationship(dto),
       tutorId,
       address: dto.parentAddress || null,
       district: dto.parentDistrict || null,
@@ -409,7 +431,7 @@ export class StudentService {
       parents: parents.map((p) => ({
         ...p,
         // A placeholder address is an implementation detail, never shown as a real email.
-        email: !p.email || p.email.endsWith('@no-email.local') ? null : p.email,
+        email: visibleEmail(p.email),
         createdAt: p.createdAt instanceof Date ? p.createdAt.toISOString() : String(p.createdAt),
       })),
       pagination: { total, page, limit, totalPages: Math.ceil(total / limit) },
@@ -439,7 +461,7 @@ export class StudentService {
     return {
       students: students.map((s) => ({
         id: s.id,
-        email: s.email,
+        email: visibleEmail(s.email),
         username: s.username,
         firstName: s.firstName,
         lastName: s.lastName,
@@ -459,16 +481,17 @@ export class StudentService {
         classCount: classesById.get(s.id)?.length ?? 0,
         parentName: s.parent ? `${s.parent.firstName} ${s.parent.lastName}`.trim() : null,
         parentPhone: s.parent?.phone ?? null,
-        parentEmail: s.parent?.email ?? null,
+        parentEmail: visibleEmail(s.parent?.email),
         parentRelationship: s.parent?.relationship ?? null,
         parent: s.parent
           ? {
               id: s.parent.id,
               firstName: s.parent.firstName,
               lastName: s.parent.lastName,
-              email: s.parent.email,
+              email: visibleEmail(s.parent.email),
               phone: s.parent.phone,
               relationship: s.parent.relationship,
+              gender: s.parent.gender,
               userCode: s.parent.userCode,
               avatar: s.parent.avatar,
               address: s.parent.address,
@@ -497,7 +520,7 @@ export class StudentService {
 
     return {
       id: user.id,
-      email: user.email,
+      email: visibleEmail(user.email),
       username: user.username,
       firstName: user.firstName,
       lastName: user.lastName,
@@ -518,16 +541,17 @@ export class StudentService {
       classCount: classes.length,
       parentName: parent ? `${parent.firstName} ${parent.lastName}`.trim() : null,
       parentPhone: parent?.phone ?? null,
-      parentEmail: parent?.email ?? null,
+      parentEmail: visibleEmail(parent?.email),
       parentRelationship: parent?.relationship ?? null,
       parent: parent
         ? {
             id: parent.id,
             firstName: parent.firstName,
             lastName: parent.lastName,
-            email: parent.email,
+            email: visibleEmail(parent.email),
             phone: parent.phone,
             relationship: parent.relationship,
+            gender: parent.gender,
             userCode: parent.userCode,
             avatar: parent.avatar,
             address: parent.address,
@@ -560,6 +584,7 @@ export class StudentService {
       dto.parentPhone !== undefined ||
       dto.parentEmail !== undefined ||
       dto.parentRelationship !== undefined ||
+      dto.parentGender !== undefined ||
       dto.parentAddress !== undefined ||
       dto.parentDistrict !== undefined ||
       dto.parentProvince !== undefined;
@@ -639,6 +664,11 @@ export class StudentService {
           if (parentEmailChanged) data.emailVerified = false;
         }
         if (dto.parentRelationship !== undefined) data.relationship = dto.parentRelationship;
+        if (dto.parentGender !== undefined) {
+          data.gender = dto.parentGender;
+          // Giới tính quyết định quan hệ; bỏ trống (null) thì giữ quan hệ đã gửi.
+          if (dto.parentGender) data.relationship = RELATIONSHIP_BY_GENDER[dto.parentGender];
+        }
         if (dto.parentAddress !== undefined) data.address = dto.parentAddress || null;
         if (dto.parentDistrict !== undefined) data.district = dto.parentDistrict || null;
         if (dto.parentProvince !== undefined) data.province = dto.parentProvince || null;
@@ -687,7 +717,8 @@ export class StudentService {
         recipients: [newParent.parent.id],
         type: 'STUDENT',
         title: 'Tài khoản phụ huynh của bạn đã được tạo',
-        content: 'Tài khoản phụ huynh đã được tạo và liên kết với học sinh. Vui lòng đăng nhập và đổi mật khẩu lần đầu.',
+        content:
+          'Tài khoản phụ huynh đã được tạo và liên kết với học sinh. Vui lòng đăng nhập và đổi mật khẩu lần đầu.',
       });
     }
     // An email change must not leave the parent's old sessions alive.

@@ -126,10 +126,14 @@ export class UserController {
     description: USER_SWAGGER_MESSAGES.CREATE_USER_SUCCESSFULLY,
   })
   async createUser(
+    @CurrentUser() user: Record<string, string>,
     @Body(new ZodValidationPipe(createUserSchema))
     createUserDto: CreateUserDto,
   ): Promise<CreateUserResponseDto> {
-    return this.userService.createUserService(createUserDto, { sendCredentials: true });
+    return this.userService.createUserService(createUserDto, {
+      sendCredentials: true,
+      actorId: user.id,
+    });
   }
 
   @Put('updateUser')

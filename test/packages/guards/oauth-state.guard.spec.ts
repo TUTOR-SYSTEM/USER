@@ -37,7 +37,7 @@ describe('OAuth state guards', () => {
       expect(res.cookie).toHaveBeenCalledWith(
         'oauth_state_google',
         state,
-        expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/auth' }),
+        expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/api/auth' }),
       );
     });
 
@@ -59,7 +59,7 @@ describe('OAuth state guards', () => {
       await expect(guard.canActivate(makeContext(req, res) as ExecutionContext)).rejects.toThrow(
         UnauthorizedException,
       );
-      expect(res.clearCookie).toHaveBeenCalledWith('oauth_state_google', { path: '/auth' });
+      expect(res.clearCookie).toHaveBeenCalledWith('oauth_state_google', { path: '/api/auth' });
     });
 
     it('rejects a callback whose state does not match the cookie', async () => {
