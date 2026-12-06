@@ -18,6 +18,7 @@ export type StudentParentResponseDto = {
   email: string;
   phone: string | null;
   relationship: string | null;
+  gender: string | null;
   userCode: string | null;
   avatar: string | null;
   address: string | null;

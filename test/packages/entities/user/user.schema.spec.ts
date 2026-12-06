@@ -202,11 +202,11 @@ describe('user schemas', () => {
       });
     });
 
-    it('requires email, firstName, lastName and password', () => {
+    it('requires email, firstName and lastName; password is optional (random when omitted)', () => {
       expect(createUserSchema.safeParse({ ...base, email: '' }).success).toBe(false);
       expect(createUserSchema.safeParse({ ...base, firstName: 'A' }).success).toBe(false);
       expect(createUserSchema.safeParse({ ...base, lastName: 'B' }).success).toBe(false);
-      expect(createUserSchema.safeParse({ ...base, password: undefined }).success).toBe(false);
+      expect(createUserSchema.safeParse({ ...base, password: undefined }).success).toBe(true);
     });
 
     it('enforces the 6..20 length window on password', () => {

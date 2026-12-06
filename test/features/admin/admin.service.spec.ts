@@ -1,4 +1,4 @@
-import { BadRequestException, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { compareData } from '@packages/helpers';
 import { ERROR_MESSAGES } from 'src/data/constants';
 import { AdminService } from 'src/features/admin/admin.service';
@@ -51,6 +51,7 @@ describe('AdminService', () => {
       deleteByIdAndRole: jest.fn().mockResolvedValue(undefined),
       list: jest.fn().mockResolvedValue({ rows: [], pagination: { total: 0 } }),
       countLinkedUsers: jest.fn().mockResolvedValue(0),
+      unlinkNonStudentsFromTutor: jest.fn().mockResolvedValue({ count: 0 }),
       countClassesByTutors: jest.fn().mockResolvedValue([]),
       findStudentsByTutors: jest.fn().mockResolvedValue([]),
     };
@@ -73,6 +74,49 @@ describe('AdminService', () => {
     subjects: ['Math', ' Physics ', ''],
   };
 
+  describe('deleteTutor linked accounts', () => {
+    it('detaches linked parents, then deletes the tutor when no student is linked', async () => {
+      repo.findByIdAndRole.mockResolvedValue(row({ role: 'TUTOR' }));
+      repo.countLinkedUsers.mockResolvedValue(0);
+      repo.deleteByIdAndRole.mockResolvedValue({ id: USER_ID });
+
+      await expect(service.deleteTutor(USER_ID, ADMIN_ACTOR)).resolves.toEqual({ id: USER_ID });
+      expect(repo.unlinkNonStudentsFromTutor).toHaveBeenCalledWith(USER_ID);
+      expect(repo.deleteByIdAndRole).toHaveBeenCalledWith(USER_ID, 'TUTOR');
+    });
+
+    it('refuses while students are linked and detaches nothing', async () => {
+      repo.findByIdAndRole.mockResolvedValue(row({ role: 'TUTOR' }));
+      repo.countLinkedUsers.mockResolvedValue(1);
+
+      const err = await service.deleteTutor(USER_ID, ADMIN_ACTOR).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(repo.unlinkNonStudentsFromTutor).not.toHaveBeenCalled();
+      expect(repo.deleteByIdAndRole).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('deleteParent', () => {
+    it('refuses to delete a parent who still has linked students', async () => {
+      repo.findByIdAndRole.mockResolvedValue(row({ role: 'PARENT' }));
+      repo.countLinkedUsers.mockResolvedValue(2);
+
+      const err = await service.deleteParent(USER_ID, ADMIN_ACTOR).catch((e) => e);
+      expect(err).toBeInstanceOf(ConflictException);
+      expect(err.getResponse()).toMatchObject({ message: ERROR_MESSAGES.USER_HAS_LINKED_ACCOUNTS });
+      expect(repo.deleteByIdAndRole).not.toHaveBeenCalled();
+    });
+
+    it('deletes a parent with no linked students', async () => {
+      repo.findByIdAndRole.mockResolvedValue(row({ role: 'PARENT' }));
+      repo.countLinkedUsers.mockResolvedValue(0);
+      repo.deleteByIdAndRole.mockResolvedValue({ id: USER_ID });
+
+      await expect(service.deleteParent(USER_ID, ADMIN_ACTOR)).resolves.toEqual({ id: USER_ID });
+      expect(repo.deleteByIdAndRole).toHaveBeenCalledWith(USER_ID, 'PARENT');
+    });
+  });
+
   describe('createTutor / createStudent', () => {
     it('lowercases and trims the email, hashes the password and assigns a userCode to tutors', async () => {
       await service.createTutor(createDto as never, ADMIN_ACTOR);
@@ -83,6 +127,18 @@ describe('AdminService', () => {
       expect(values.userCode).toMatch(/^[0-9A-Z]{6}$/);
       expect(values.password).not.toBe('Plain-1');
       await expect(compareData('Plain-1', values.password)).resolves.toBe(true);
+    });
+
+    it('assigns a userCode to parents too (phone-only parents need a login identifier)', async () => {
+      await service.createParent(
+        { firstName: 'Phu', lastName: 'Huynh', phone: '0901234567' } as never,
+        ADMIN_ACTOR,
+      );
+
+      const values = repo.create.mock.calls[0][0] as Record<string, unknown>;
+      expect(values.role).toBe('PARENT');
+      expect(values.email).toBeNull();
+      expect(values.userCode).toMatch(/^[0-9A-Z]{6}$/);
     });
 
     it('does not assign a userCode to students and joins subjects into one string', async () => {
@@ -462,6 +518,27 @@ describe('AdminService', () => {
       repo.findByIdAndRole.mockResolvedValue(null);
 
       await expect(service.setTutorPassword(USER_ID, 'Abcdef1!', ADMIN_ACTOR)).rejects.toThrow();
+      expect(repo.updateByIdAndRole).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('setParentPassword', () => {
+    it('revokes the parent sessions before writing the new password', async () => {
+      repo.findByIdAndRole.mockResolvedValue(row({ role: 'PARENT' }));
+      repo.updateByIdAndRole.mockResolvedValue(row({ role: 'PARENT' }));
+
+      await service.setParentPassword(USER_ID, 'Abcdef1!', ADMIN_ACTOR);
+
+      const revokeOrder = rmq.send.mock.invocationCallOrder[0];
+      const updateOrder = repo.updateByIdAndRole.mock.invocationCallOrder[0];
+      expect(revokeOrder).toBeLessThan(updateOrder);
+    });
+
+    it('does not write the password when revoking sessions fails', async () => {
+      repo.findByIdAndRole.mockResolvedValue(row({ role: 'PARENT' }));
+      rmq.send.mockRejectedValueOnce(new Error('redis down'));
+
+      await expect(service.setParentPassword(USER_ID, 'Abcdef1!', ADMIN_ACTOR)).rejects.toThrow();
       expect(repo.updateByIdAndRole).not.toHaveBeenCalled();
     });
   });

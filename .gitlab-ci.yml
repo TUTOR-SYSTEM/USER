@@ -16,11 +16,10 @@ stages:
   - build
   - deploy
 
-# On the `develop` branch we only run the deploy job — all validation stages are skipped.
-.rules_not_develop: &rules_not_develop
-  - if: '$CI_COMMIT_BRANCH == "develop"'
-    when: never
-  - when: on_success
+# Validation runs on every branch, `develop` included; only the deploy job is branch-scoped.
+.rules_validation: &rules_validation
+  - if: '$CI_COMMIT_BRANCH'
+    when: on_success
 
 install:
   stage: install
@@ -29,7 +28,7 @@ install:
   artifacts:
     paths:
       - node_modules/
-  rules: *rules_not_develop
+  rules: *rules_validation
 
 typecheck:
   stage: typecheck
@@ -37,7 +36,7 @@ typecheck:
     - install
   script:
     - npm run typecheck
-  rules: *rules_not_develop
+  rules: *rules_validation
 
 lint:
   stage: lint
@@ -45,8 +44,8 @@ lint:
   dependencies:
     - install
   script:
-    - npm run lint
-  rules: *rules_not_develop
+    - npm run lint:check
+  rules: *rules_validation
 
 test:
   stage: test
@@ -55,9 +54,8 @@ test:
   script:
     - npm run test
   rules:
-    - if: '$CI_COMMIT_BRANCH == "develop"'
-      when: never
-    - exists:
+    - if: '$CI_COMMIT_BRANCH'
+      exists:
         - '**/*.spec.ts'
         - '**/*.test.ts'
         - '**/*.spec.js'
@@ -68,7 +66,7 @@ build:
     - install
   script:
     - npm run build
-  rules: *rules_not_develop
+  rules: *rules_validation
 
 deploy:
   stage: deploy

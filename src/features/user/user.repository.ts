@@ -141,6 +141,69 @@ export class UserRepository {
     return this.db.grade.findMany({ where: { id: { in: ids } }, select: { id: true } });
   }
 
+  /**
+   * Atomic "last active admin" guard. The advisory xact lock serialises every guarded admin
+   * mutation, so two admins cannot both observe >1 active admin and then deactivate each other.
+   */
+  async updateStatusGuarded(id: string, isActive: boolean) {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('users:active-admin'))`;
+      const target = await tx.user.findUnique({
+        where: { id },
+        select: { role: true, isActive: true },
+      });
+      if (!target) return null;
+      if (target.role === 'ADMIN' && target.isActive === true) {
+        const activeAdmins = await tx.user.count({ where: { role: 'ADMIN', isActive: true } });
+        if (activeAdmins <= 1) return { conflict: true as const };
+      }
+      const user = await tx.user.update({
+        where: { id },
+        data: { isActive, updatedAt: new Date() },
+      });
+      return { conflict: false as const, user };
+    });
+  }
+
+  /** Same guard for a generic update that may demote (`role`) or deactivate an admin. */
+  async updateGuarded(id: string, data: Prisma.UserUncheckedUpdateInput) {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('users:active-admin'))`;
+      const target = await tx.user.findUnique({
+        where: { id },
+        select: { role: true, isActive: true },
+      });
+      if (!target) return null;
+      const nextRole = typeof data.role === 'string' ? data.role : undefined;
+      const demotes = nextRole !== undefined && nextRole !== target.role;
+      const deactivates = data.isActive === false && target.isActive === true;
+      if (target.role === 'ADMIN' && target.isActive === true && (demotes || deactivates)) {
+        const activeAdmins = await tx.user.count({ where: { role: 'ADMIN', isActive: true } });
+        if (activeAdmins <= 1) return { conflict: true as const };
+      }
+      const user = await tx.user.update({ where: { id }, data });
+      return { conflict: false as const, user };
+    });
+  }
+
+  /** Same guard for deleting an account; returns `conflict` when it is the last active admin. */
+  async deleteGuarded(id: string) {
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtext('users:active-admin'))`;
+      const target = await tx.user.findUnique({
+        where: { id },
+        select: { role: true, isActive: true },
+      });
+      if (!target) return null;
+      if (target.role === 'ADMIN' && target.isActive === true) {
+        const activeAdmins = await tx.user.count({ where: { role: 'ADMIN', isActive: true } });
+        if (activeAdmins <= 1) return { conflict: true as const };
+      }
+      await tx.user.deleteMany({ where: { id } });
+      return { conflict: false as const };
+    });
+  }
+
   /** Prisma `update` throws on a missing row; the callers expect `null` instead. */
   private async updateOrNull(id: string, data: Prisma.UserUncheckedUpdateInput) {
     try {

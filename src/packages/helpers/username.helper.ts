@@ -10,7 +10,11 @@ const RANDOM_ATTEMPTS = 5;
  * decomposed by NFD, so it is mapped first; the remaining diacritics (Unicode marks) are stripped.
  * Anything outside a-z0-9 is dropped, and spaces become `separator` ('' or '_'). Never returns ''.
  */
-export function usernameBase(firstName: string, lastName: string, separator: '' | '_' = ''): string {
+export function usernameBase(
+  firstName: string,
+  lastName: string,
+  separator: '' | '_' = '',
+): string {
   const base = `${lastName}${firstName}`
     .replace(/đ/g, 'd')
     .replace(/Đ/g, 'D')

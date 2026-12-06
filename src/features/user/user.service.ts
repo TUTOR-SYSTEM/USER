@@ -238,6 +238,13 @@ export class UserService {
   }
 
   // TODO: get users by searchable field
+  /** Khối lớp đã gán cho chính user đang đăng nhập (gia sư), sắp xếp theo level. */
+  async getMyGradesService(userId: string) {
+    if (!userId || !checkUuidValid({ data: userId }))
+      throw new BadRequestException(ERROR_MESSAGES.USER_ID_MUST_BE_UUID);
+    return this.userRepo.findGradesByUser(userId);
+  }
+
   async getUserByField(userDataFieldDto: UserDataFieldDto): Promise<User[]> {
     if (
       !this.searchableFields.includes(
@@ -417,10 +424,28 @@ export class UserService {
    * forbids `googleId` for the user, so the link is only set here, by the auth flow.
    */
   async linkGoogleIdService({ id, googleId }: { id: string; googleId: string }) {
+    return this.linkProviderIdService({ id, field: 'googleId', value: googleId });
+  }
+
+  /** Stores the Facebook account id after a Facebook sign-in (same internal-write rule). */
+  async linkFacebookIdService({ id, facebookId }: { id: string; facebookId: string }) {
+    return this.linkProviderIdService({ id, field: 'facebookId', value: facebookId });
+  }
+
+  private async linkProviderIdService({
+    id,
+    field,
+    value,
+  }: {
+    id: string;
+    field: 'googleId' | 'facebookId';
+    value: string;
+  }) {
     if (!id || !checkUuidValid({ data: id }))
       throw new BadRequestException(ERROR_MESSAGES.USER_ID_MUST_BE_UUID);
+    if (!value?.trim()) throw new BadRequestException(ERROR_MESSAGES.INVALID_CREDENTIALS);
 
-    const updated = await this.userRepo.update(id, { googleId });
+    const updated = await this.userRepo.update(id, { [field]: value.trim() });
     if (!updated) {
       throw new BadRequestException(ERROR_MESSAGES.USER_NOT_FOUND);
     }
@@ -552,9 +577,22 @@ export class UserService {
 
     if (!isActive) await this.assertNotLastActiveAdmin(user);
 
-    const updated = await this.userRepo.update(id, { isActive });
+    // An ADMIN target goes through the atomic guard: the pre-check above is only an early answer,
+    // the guarded write rechecks the active-admin count under a transaction-scoped advisory lock.
+    const updated =
+      user.role === 'ADMIN'
+        ? await this.userRepo.updateStatusGuarded(id, isActive).then((result) => {
+            if (result?.conflict) {
+              throw new ConflictException(ERROR_MESSAGES.LAST_ADMIN_CANNOT_BE_REMOVED);
+            }
+            return result?.user ?? null;
+          })
+        : await this.userRepo.update(id, { isActive });
+    if (!updated) {
+      throw new NotFoundException(ERROR_MESSAGES.USER_NOT_FOUND);
+    }
     if (!isActive) await this.revokeAllSessions(id);
-    return updated && omitPassword(updated);
+    return omitPassword(updated);
   }
 
   /** Admin-only delete. Refuses the last active admin, self, and accounts still linked to it. */
@@ -583,7 +621,17 @@ export class UserService {
     // would silently delete every student linked to them. Refuse until those links are moved.
     await this.assertNoLinkedAccounts(id);
 
-    await this.userRepo.delete(id);
+    if (user.role === 'ADMIN') {
+      const result = await this.userRepo.deleteGuarded(id);
+      if (result?.conflict) {
+        throw new ConflictException(ERROR_MESSAGES.LAST_ADMIN_CANNOT_BE_REMOVED);
+      }
+      if (!result) {
+        throw new NotFoundException(ERROR_MESSAGES.USER_NOT_FOUND);
+      }
+    } else {
+      await this.userRepo.delete(id);
+    }
     await this.revokeAllSessions(id);
     return { id };
   }
@@ -796,10 +844,20 @@ export class UserService {
     }
 
     // A new email address has not been proven yet, so it must be verified again.
-    const updated = await this.userRepo.update(id, {
+    const updateData = {
       ...sanitizeUpdate(data),
       ...(emailChanged ? { emailVerified: false } : {}),
-    });
+    };
+    // Demoting/deactivating an ADMIN goes through the atomic last-admin guard.
+    const updated =
+      user.role === 'ADMIN' && (demotes || revokesSessions)
+        ? await this.userRepo.updateGuarded(id, updateData).then((result) => {
+            if (result?.conflict) {
+              throw new ConflictException(ERROR_MESSAGES.LAST_ADMIN_CANNOT_BE_REMOVED);
+            }
+            return result?.user ?? null;
+          })
+        : await this.userRepo.update(id, updateData);
 
     // A role change or deactivation must not leave the old access alive for up to the token TTL.
     // A role/status change or a new email must not leave old sessions alive for up to the token TTL.

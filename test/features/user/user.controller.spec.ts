@@ -130,10 +130,13 @@ describe('UserController', () => {
       expect(service.findUsersByFieldPublic).toHaveBeenCalledWith(dto, ADMIN_ACTOR);
     });
 
-    it('createUser forwards the DTO', async () => {
+    it('createUser forwards the DTO and the acting admin id', async () => {
       const dto = { email: 'n@x.io' } as never;
-      await controller.createUser(dto);
-      expect(service.createUserService).toHaveBeenCalledWith(dto, { sendCredentials: true });
+      await controller.createUser(ADMIN, dto);
+      expect(service.createUserService).toHaveBeenCalledWith(dto, {
+        sendCredentials: true,
+        actorId: ADMIN.id,
+      });
     });
 
     it('updateUserController scopes the update to the caller id and role (self-service)', async () => {

@@ -66,6 +66,24 @@ describe('TraceContextInterceptor', () => {
     expect((seen[0] as { traceId: string }).traceId).toEqual(expect.any(String));
   });
 
+  it('drops header values that could inject log lines', async () => {
+    const seen: unknown[] = [];
+    await lastValueFrom(
+      interceptor.intercept(
+        rpcContext({
+          headers: {
+            [CORRELATION_ID_HEADER]: 'abc\nFAKE [ERROR] forged admin login',
+            [PARENT_TRACE_ID_HEADER]: 'parent-1\u001b[31m',
+          },
+        }),
+        capturing(seen),
+      ),
+    );
+    const ctx = seen[0] as { correlationId: string; parentTraceId?: string };
+    expect(ctx.correlationId).not.toContain('\n');
+    expect(ctx.parentTraceId).toBeUndefined();
+  });
+
   it('mints a correlation id when headers are missing or non-string', async () => {
     const seen: unknown[] = [];
     await lastValueFrom(

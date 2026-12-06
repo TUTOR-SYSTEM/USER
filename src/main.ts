@@ -20,6 +20,17 @@ import { RpcActorReplayInterceptor } from './features/rabbitmq/rpc-actor-replay.
 import { RpcMustChangePasswordInterceptor } from './features/rabbitmq/rpc-must-change-password.interceptor';
 import { PrismaService } from './database/database.module';
 
+/** Accepts comma-separated origins and the older JSON-ish `['a','b']` value. */
+function resolveCorsOrigins(raw: string): string[] {
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  const unwrapped = trimmed.startsWith('[') ? trimmed.slice(1, -1) : trimmed;
+  return unwrapped
+    .split(',')
+    .map((origin) => origin.trim().replace(/^['"]|['"]$/g, ''))
+    .filter(Boolean);
+}
+
 async function bootstrap() {
   // Without this secret every RPC actor is unverifiable and every user-acting call is refused.
   if (!process.env.RPC_ACTOR_SECRET?.trim()) {
@@ -77,18 +88,11 @@ async function bootstrap() {
     new RpcActorReplayInterceptor(rmqProducer),
     new RpcMustChangePasswordInterceptor(app.get(PrismaService)),
   );
-  await app.startAllMicroservices();
-  Logger.log(
-    `[USER] RabbitMQ listener bound (queue "${process.env.USER_QUEUE ?? 'user_queue'}")`,
-    'Bootstrap',
-  );
-
   // Only the configured browser origins may call this service cross-origin. No wildcard: with
   // credentials enabled, reflecting every origin would let any site read authenticated responses.
-  const corsOrigins = (process.env.CORS_ALLOWED_ORIGINS ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const corsOrigins = resolveCorsOrigins(
+    process.env.CORS_ALLOWED_ORIGINS ?? process.env.CORS_ORIGIN ?? '',
+  );
   app.enableCors({ origin: corsOrigins.length > 0 ? corsOrigins : false, credentials: true });
   app.useGlobalInterceptors(new ResponseInterceptor(app.get(Reflector)));
   app.useGlobalInterceptors(new ErrorInterceptor());
@@ -96,7 +100,8 @@ async function bootstrap() {
 
   // The API docs list every route and its schema: open in development, opt-in elsewhere.
   const docsEnabled =
-    process.env.NODE_ENV !== 'production' || process.env.SWAGGER_ENABLED === 'true';
+    ['development', 'test'].includes(process.env.NODE_ENV ?? '') ||
+    process.env.SWAGGER_ENABLED === 'true';
   const config = new DocumentBuilder()
     .setTitle('User Service API')
     .setDescription('API documentation for the tutoring platform identity/user service')
@@ -128,11 +133,27 @@ async function bootstrap() {
   // `??` does not fall back on an empty string, and dotenv loads `PORT=` (blank) as ''.
   // Treat blank as the default and refuse anything that is not a valid TCP port.
   const rawPort = process.env.PORT?.trim();
-  const port = rawPort ? Number(rawPort) : 4000;
+  const port = rawPort ? Number(rawPort) : 4001;
   if (!Number.isInteger(port) || port < 0 || port > 65535) {
     throw new Error(`PORT must be an integer between 0 and 65535, got "${rawPort}"`);
   }
   await app.listen(port);
   Logger.log(`[USER] listening on port ${port}`, 'Bootstrap');
+
+  // The HTTP API must stay available even when RabbitMQ is down. Start the listener in the
+  // background after `listen()`; a connection failure is logged instead of aborting bootstrap.
+  void app
+    .startAllMicroservices()
+    .then(() =>
+      Logger.log(
+        `[USER] RabbitMQ listener bound (queue "${process.env.USER_QUEUE ?? 'user_queue'}")`,
+        'Bootstrap',
+      ),
+    )
+    .catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      const stack = error instanceof Error ? error.stack : undefined;
+      Logger.error(`[USER] RabbitMQ listener failed to start: ${message}`, stack, 'Bootstrap');
+    });
 }
 void bootstrap();
