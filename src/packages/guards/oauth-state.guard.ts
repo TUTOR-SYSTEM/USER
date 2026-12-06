@@ -12,8 +12,8 @@ import { ERROR_MESSAGES } from 'src/data/constants';
 
 /** Long enough to finish the provider's consent screen, short enough to limit replay. */
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
-/** Only sent to the auth routes (`/auth/<provider>` and its callback). */
-const COOKIE_PATH = '/auth';
+/** Only sent to the gateway auth routes (`/api/auth/<provider>` and its callback). */
+const COOKIE_PATH = '/api/auth';
 
 const stateCookieName = (provider: string) => `oauth_state_${provider}`;
 

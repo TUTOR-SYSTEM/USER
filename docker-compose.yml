@@ -1,10 +1,5 @@
 name: tutor
 
-# user-service only. Postgres/Redis/RabbitMQ live in gateway/docker-compose.system.yml, which creates the
-# shared 'tutor-app'. Start that stack first, then this service:
-#   docker compose --env-file docker.env up -d --build
-# Hostnames postgres/redis/rabbitmq only resolve while the system stack is running.
-
 x-infra-env: &infra-env
   POSTGRES_HOST: postgres
   POSTGRES_PORT: '5432'
@@ -16,27 +11,28 @@ x-infra-env: &infra-env
   TUTOR_QUEUE: tutor_queue
   THIRD_QUEUE: third_queue
 
-x-db-env: &db-env
-  DATABASE_URL: postgresql://${POSTGRES_USER:?set POSTGRES_USER}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:?set POSTGRES_DB}
-
 services:
-  user-service:
+  user:
+    networks: [app-network]
     build:
       context: .
       args:
-        # Set from the shell before building, e.g. USER_GIT_COMMIT=$(git rev-parse --short HEAD)
         GIT_COMMIT: ${USER_GIT_COMMIT:-unknown}
     restart: unless-stopped
-    ports: ['127.0.0.1:4001:4001']
-    env_file: ./.env
+    env_file: ./docker.env
     environment:
-      <<: [*infra-env, *db-env]
-      RABBITMQ_URL: amqp://user_svc:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672
+      <<: *infra-env
+      RABBITMQ_URL: amqp://user_svc:${RABBITMQ_USER_SERVICE_PASSWORD:?set RABBITMQ_USER_SERVICE_PASSWORD}@rabbitmq:5672
       PORT: '4001'
-      NODE_ENV: development
-    networks: [tutor-app]
+      NODE_ENV: production
+      # Session check (JWT -> third redis): fail closed unless explicitly opened.
+      SESSION_CHECK_FAIL_OPEN: ${SESSION_CHECK_FAIL_OPEN:-false}
+      # Refresh cookie: secure is already on in production; set COOKIE_SECURE=true when behind TLS elsewhere.
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
+    ports: ['127.0.0.1:4001:4001']
 
 networks:
-  tutor-app:
+  app-network:
     external: true
     name: tutor-app

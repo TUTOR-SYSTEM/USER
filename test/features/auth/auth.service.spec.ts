@@ -111,6 +111,7 @@ describe('AuthService', () => {
       updateUserPasswordService: jest.fn().mockResolvedValue({}),
       setEmailVerifiedService: jest.fn().mockResolvedValue({ id: USER_ID, emailVerified: true }),
       linkGoogleIdService: jest.fn().mockResolvedValue({}),
+      linkFacebookIdService: jest.fn().mockResolvedValue({}),
     };
     const config = { get: (key: string) => env[key] } as unknown as ConfigService;
     service = new AuthService(
@@ -167,27 +168,27 @@ describe('AuthService', () => {
       ).rejects.toMatchObject({ message: ERROR_MESSAGES.SESSION_CHECK_UNAVAILABLE });
     });
 
-    it('answers an unknown email with EMAIL_NOT_REGISTERED', async () => {
+    it('answers an unknown email with the generic INVALID_CREDENTIALS', async () => {
       await expect(
         service.loginService({ email: 'x@y.test', password: 'whatever1' }),
-      ).rejects.toMatchObject({ message: ERROR_MESSAGES.EMAIL_NOT_REGISTERED });
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
     });
 
-    it('answers a wrong password with INVALID_PASSWORD', async () => {
+    it('answers a wrong password with the generic INVALID_CREDENTIALS', async () => {
       userService.getUserByField.mockResolvedValue([user({ password: correctHash })]);
       await expect(
         service.loginService({ email: 'x@y.test', password: 'wrong' }),
-      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_PASSWORD });
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
     });
 
-    it('answers an OAuth-only account (no usable password) with INVALID_PASSWORD', async () => {
+    it('answers an OAuth-only account (no usable password) with the generic INVALID_CREDENTIALS', async () => {
       userService.getUserByField.mockResolvedValue([user({ password: null })]);
       await expect(
         service.loginService({ email: 'x@y.test', password: 'whatever1' }),
-      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_PASSWORD });
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
     });
 
-    it('answers an unknown user code with USER_CODE_NOT_FOUND', async () => {
+    it('answers an unknown user code with the generic INVALID_CREDENTIALS', async () => {
       userService.getUserByField.mockResolvedValue([]);
       await expect(
         service.loginByUserCodeService({
@@ -195,10 +196,10 @@ describe('AuthService', () => {
           password: 'x',
           role: 'STUDENT',
         } as never),
-      ).rejects.toMatchObject({ message: ERROR_MESSAGES.USER_CODE_NOT_FOUND });
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
     });
 
-    it('gives distinct messages for an unknown email and a wrong password', async () => {
+    it('gives the same message for an unknown email and a wrong password', async () => {
       const unknown = await service
         .loginService({ email: 'nobody@y.test', password: 'whatever1' })
         .catch((e: Error) => e);
@@ -206,8 +207,8 @@ describe('AuthService', () => {
       const wrong = await service
         .loginService({ email: 'x@y.test', password: 'wrong' })
         .catch((e: Error) => e);
-      expect((unknown as Error).message).toBe(ERROR_MESSAGES.EMAIL_NOT_REGISTERED);
-      expect((wrong as Error).message).toBe(ERROR_MESSAGES.INVALID_PASSWORD);
+      expect((unknown as Error).message).toBe(ERROR_MESSAGES.INVALID_CREDENTIALS);
+      expect((wrong as Error).message).toBe(ERROR_MESSAGES.INVALID_CREDENTIALS);
     });
 
     it('still signs in a legacy account whose password is shorter than the new minimum', async () => {
@@ -604,15 +605,27 @@ describe('AuthService', () => {
       });
     });
 
-    it('signs in an existing account via Facebook without verifying the email or touching the password', async () => {
-      userService.getUserByField.mockResolvedValue([user({ role: 'PARENT', emailVerified: false })]);
+    it('applies the pre-hijack guard to an unverified Facebook account too', async () => {
+      userService.getUserByField.mockResolvedValue([
+        user({ role: 'STUDENT', emailVerified: false }),
+      ]);
       await service.facebookLoginService({
         email: 'parent@b.test',
         firstName: 'P',
         lastName: 'U',
+        facebookId: 'fb-1',
       } as never);
-      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
-      expect(userService.setEmailVerifiedService).not.toHaveBeenCalled();
+      expect(userService.updateUserPasswordService).toHaveBeenCalledWith(
+        expect.objectContaining({ id: USER_ID }),
+      );
+      expect(userService.setEmailVerifiedService).toHaveBeenCalledWith({
+        id: USER_ID,
+        emailVerified: true,
+      });
+      expect(userService.linkFacebookIdService).toHaveBeenCalledWith({
+        id: USER_ID,
+        facebookId: 'fb-1',
+      });
     });
 
     it('creates a new social account as TUTOR', async () => {
@@ -665,7 +678,9 @@ describe('AuthService', () => {
     });
 
     it('stores the Google id on an existing verified STUDENT that has none yet', async () => {
-      userService.getUserByField.mockResolvedValueOnce([user({ emailVerified: true, googleId: null })]);
+      userService.getUserByField.mockResolvedValueOnce([
+        user({ emailVerified: true, googleId: null }),
+      ]);
       await service.googleLoginService({
         email: 'student@example.test',
         firstName: 'A',
@@ -679,7 +694,9 @@ describe('AuthService', () => {
     });
 
     it('does not rewrite the Google id when it is already the same', async () => {
-      userService.getUserByField.mockResolvedValueOnce([user({ emailVerified: true, googleId: 'google-sub-3' })]);
+      userService.getUserByField.mockResolvedValueOnce([
+        user({ emailVerified: true, googleId: 'google-sub-3' }),
+      ]);
       await service.googleLoginService({
         email: 'student@example.test',
         firstName: 'A',

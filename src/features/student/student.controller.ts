@@ -112,6 +112,13 @@ export class StudentController {
           enum: ['FATHER', 'MOTHER', 'GUARDIAN'],
           example: 'FATHER',
         },
+        parentGender: {
+          type: 'string',
+          enum: ['MALE', 'FEMALE', 'OTHER'],
+          description:
+            'Optional; sets the relationship too (MALE→FATHER, FEMALE→MOTHER, OTHER→GUARDIAN). Omitted: gender defaults from parentRelationship.',
+          example: 'MALE',
+        },
         parentPhone: {
           type: 'string',
           example: '0912345678',
@@ -218,6 +225,7 @@ export class StudentController {
               enum: ['FATHER', 'MOTHER', 'GUARDIAN'],
               nullable: true,
             },
+            gender: { type: 'string', enum: ['MALE', 'FEMALE', 'OTHER'], nullable: true },
             userCode: { type: 'string', nullable: true },
             avatar: { type: 'string', nullable: true },
             address: { type: 'string', nullable: true },
@@ -268,6 +276,12 @@ export class StudentController {
           type: 'string',
           enum: ['FATHER', 'MOTHER', 'GUARDIAN'],
           example: 'FATHER',
+        },
+        parentGender: {
+          type: 'string',
+          enum: ['MALE', 'FEMALE', 'OTHER'],
+          nullable: true,
+          example: 'FEMALE',
         },
         parentLastName: { type: 'string', maxLength: 255, example: 'Tran' },
         parentFirstName: { type: 'string', maxLength: 255, example: 'Van Hung' },

@@ -108,7 +108,7 @@ export async function revokeAllUserSessions(client: SessionStoreClient, userId: 
     });
     await client.send('redis.delByPrefix', { prefix: sessionPrefixOf(userId) });
     await client.send('redis.delByPrefix', { prefix: refreshPrefixOf(userId) });
-  } catch (error) {
+  } catch {
     // Never a raw transport error (it can carry the broker URL): a neutral 503 the caller can retry.
     throw new ServiceUnavailableException(ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE);
   }

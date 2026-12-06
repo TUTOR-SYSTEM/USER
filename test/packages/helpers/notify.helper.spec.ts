@@ -62,15 +62,33 @@ describe('notifyRecipients', () => {
 
   it('does nothing without a sender or recipients', async () => {
     const client = makeClient();
-    await notifyRecipients(client, { senderId: '', recipients: [A], type: 'SYSTEM', title: 't', content: 'c' });
-    await notifyRecipients(client, { senderId: SENDER, recipients: [null], type: 'SYSTEM', title: 't', content: 'c' });
+    await notifyRecipients(client, {
+      senderId: '',
+      recipients: [A],
+      type: 'SYSTEM',
+      title: 't',
+      content: 'c',
+    });
+    await notifyRecipients(client, {
+      senderId: SENDER,
+      recipients: [null],
+      type: 'SYSTEM',
+      title: 't',
+      content: 'c',
+    });
     expect(client.send).not.toHaveBeenCalled();
   });
 
   it('never throws when a send fails', async () => {
     const client = makeClient(() => Promise.reject(new Error('rmq down')));
     await expect(
-      notifyRecipients(client, { senderId: SENDER, recipients: [A, B], type: 'SYSTEM', title: 't', content: 'c' }),
+      notifyRecipients(client, {
+        senderId: SENDER,
+        recipients: [A, B],
+        type: 'SYSTEM',
+        title: 't',
+        content: 'c',
+      }),
     ).resolves.toBeUndefined();
   });
 });

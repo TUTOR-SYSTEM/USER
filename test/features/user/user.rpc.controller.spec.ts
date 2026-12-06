@@ -34,6 +34,7 @@ describe('UserRpcController', () => {
     service = {
       getUsersService: jest.fn(),
       getDetailUserService: jest.fn(),
+      getMyGradesService: jest.fn(),
       findUsersByFieldPublic: jest.fn(),
       createUserByActorService: jest.fn(),
       updateOwnProfileService: jest.fn(),
@@ -48,6 +49,7 @@ describe('UserRpcController', () => {
   it.each([
     ['user.getUsers', 'getUsers', 'getUsersService'],
     ['user.getDetailUser', 'getDetailUser', 'getDetailUserService'],
+    ['user.getMyGrades', 'getMyGrades', 'getMyGradesService'],
     ['user.getUserByField', 'getUserByField', 'findUsersByFieldPublic'],
     ['user.createUser', 'createUser', 'createUserByActorService'],
     ['user.updateUser', 'updateUser', 'updateOwnProfileService'],
@@ -78,6 +80,22 @@ describe('UserRpcController', () => {
       actor: { id: 'a1', role: 'ADMIN', sid: '' },
       expectedRole: 'STUDENT',
     });
+  });
+
+  it('getMyGrades only serves the forwarded actor’s own grades', async () => {
+    service.getMyGradesService.mockResolvedValue([]);
+    await controller.getMyGrades({
+      userId: USER_ID,
+      ...signed({ actorId: USER_ID, actorRole: 'STUDENT' }),
+    });
+    expect(service.getMyGradesService).toHaveBeenCalledWith(USER_ID);
+
+    await expect(
+      controller.getMyGrades({
+        userId: USER_ID,
+        ...signed({ actorId: 'someone-else', actorRole: 'ADMIN' }),
+      } as never),
+    ).rejects.toBeDefined();
   });
 
   it('createUser validates the payload and never passes actor fields into the data', async () => {

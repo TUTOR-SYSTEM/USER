@@ -223,6 +223,10 @@ describe('StudentRepository', () => {
 
     it('always scopes to STUDENT and combines the search and filters', async () => {
       const { repo, db } = await build();
+      // Tìm không dấu: id khớp lấy từ unaccent (xem findStudentIdsBySearch).
+      (db as unknown as { $queryRaw: jest.Mock }).$queryRaw = jest
+        .fn()
+        .mockResolvedValue([{ id: 'student-1' }]);
       db.user.count.mockResolvedValue(1);
       db.user.findMany.mockResolvedValue([row]);
       await repo.getAllStudents({
@@ -236,14 +240,10 @@ describe('StudentRepository', () => {
         } as never,
       });
       const { where } = db.user.findMany.mock.calls[0][0];
-      const contains = { contains: 'an', mode: 'insensitive' };
       expect(where).toEqual({
         AND: [
-          { OR: [{ userCode: contains }, { firstName: contains }, { lastName: contains }] },
-          { role: 'STUDENT' },
-          { tutorId: PARENT_ID },
-          { gender: 'MALE' },
-          { isActive: false },
+          { AND: [{ role: 'STUDENT' }, { tutorId: PARENT_ID }, { gender: 'MALE' }, { isActive: false }] },
+          { id: { in: ['student-1'] } },
         ],
       });
       expect(db.user.count).toHaveBeenCalledWith({ where });
@@ -338,5 +338,4 @@ describe('StudentRepository', () => {
       });
     });
   });
-
 });

@@ -76,42 +76,25 @@ describe('TutorLinkService', () => {
   });
 
   describe('releaseStudentParent', () => {
-    it('keeps the parent link while the student is enrolled somewhere', async () => {
-      repo.countEnrollments.mockResolvedValue(2);
+    it('never clears the parent link when a student leaves a class', async () => {
+      repo.countEnrollments.mockResolvedValue(0);
       const out = await service.releaseStudentParent(
         { id: TUTOR, role: 'TUTOR' },
         { classId: CLASS_ID, studentId: STUDENT },
       );
       expect(out.released).toBe(false);
       expect(repo.clearStudentParent).not.toHaveBeenCalled();
-    });
-
-    it('clears the student parent, then the parent tutor when no other child is managed', async () => {
-      const out = await service.releaseStudentParent(
-        { id: TUTOR, role: 'TUTOR' },
-        { classId: CLASS_ID, studentId: STUDENT },
-      );
-      expect(out.released).toBe(true);
-      expect(repo.clearStudentParent).toHaveBeenCalledWith(STUDENT);
-      expect(repo.clearParentTutor).toHaveBeenCalledWith(PARENT, TUTOR);
-    });
-
-    it('keeps the parent tutor while another child is still managed', async () => {
-      repo.countChildrenManagedBy.mockResolvedValue(1);
-      await service.releaseStudentParent(
-        { id: TUTOR, role: 'TUTOR' },
-        { classId: CLASS_ID, studentId: STUDENT },
-      );
       expect(repo.clearParentTutor).not.toHaveBeenCalled();
     });
 
-    it('does nothing for a student without a parent', async () => {
-      repo.findStudentParentId.mockResolvedValue(null);
-      const out = await service.releaseStudentParent(
-        { id: TUTOR, role: 'TUTOR' },
-        { classId: CLASS_ID, studentId: STUDENT },
-      );
-      expect(out.released).toBe(false);
+    it('still rejects an actor who does not manage the class', async () => {
+      repo.findClassTutorId.mockResolvedValue('99999999-9999-4999-8999-999999999999');
+      await expect(
+        service.releaseStudentParent(
+          { id: TUTOR, role: 'TUTOR' },
+          { classId: CLASS_ID, studentId: STUDENT },
+        ),
+      ).rejects.toThrow();
       expect(repo.clearStudentParent).not.toHaveBeenCalled();
     });
   });

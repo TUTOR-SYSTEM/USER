@@ -36,21 +36,12 @@ export class TutorLinkService {
   }
 
   /**
-   * Called after a student's enrollment was removed. The release is authoritative here: if the
-   * student is still enrolled in any class, the parent link stays.
+   * Called after a student's enrollment was removed. The parent link is a family relation, not a
+   * class enrollment, so removing a student from a class never clears it (it used to, and a re-add
+   * then left the student without a parent). Still checks the actor may act for the class.
    */
   async releaseStudentParent(actor: LinkActor, dto: ReleaseStudentParentDto) {
-    const tutorId = await this.assertCanActForClass(actor, dto.classId);
-    if ((await this.repo.countEnrollments(dto.studentId)) > 0) {
-      return { studentId: dto.studentId, released: false };
-    }
-    const parentId = await this.repo.findStudentParentId(dto.studentId);
-    if (!parentId) return { studentId: dto.studentId, released: false };
-
-    await this.repo.clearStudentParent(dto.studentId);
-    if ((await this.repo.countChildrenManagedBy(parentId, tutorId)) === 0) {
-      await this.repo.clearParentTutor(parentId, tutorId);
-    }
-    return { studentId: dto.studentId, released: true };
+    await this.assertCanActForClass(actor, dto.classId);
+    return { studentId: dto.studentId, released: false };
   }
 }

@@ -129,12 +129,22 @@ describe('AdminRepository', () => {
       expect(db.user.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('countLinkedUsers counts accounts pointing at the id as tutor or parent', async () => {
+    it('countLinkedUsers counts students pointing at the id as tutor or parent', async () => {
       const { repo, db } = await build();
       db.user.count.mockResolvedValue(2);
       await expect(repo.countLinkedUsers(ID)).resolves.toBe(2);
       expect(db.user.count).toHaveBeenCalledWith({
-        where: { OR: [{ tutorId: ID }, { parentId: ID }] },
+        where: { role: 'STUDENT', OR: [{ tutorId: ID }, { parentId: ID }] },
+      });
+    });
+
+    it('unlinkNonStudentsFromTutor clears tutorId on non-student accounts only', async () => {
+      const { repo, db } = await build();
+      db.user.updateMany.mockResolvedValue({ count: 1 });
+      await repo.unlinkNonStudentsFromTutor(ID);
+      expect(db.user.updateMany).toHaveBeenCalledWith({
+        where: { tutorId: ID, role: { not: 'STUDENT' } },
+        data: { tutorId: null, updatedAt: expect.any(Date) },
       });
     });
   });
