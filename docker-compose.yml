@@ -22,7 +22,10 @@ services:
     env_file: ./docker.env
     environment:
       <<: *infra-env
-      RABBITMQ_URL: amqp://user_svc:${RABBITMQ_USER_SERVICE_PASSWORD:?set RABBITMQ_USER_SERVICE_PASSWORD}@rabbitmq:5672
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: '5672'
+      RABBITMQ_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
       PORT: '4001'
       NODE_ENV: production
       # Session check (JWT -> third redis): fail closed unless explicitly opened.
