@@ -166,9 +166,9 @@ that would need them were removed (see `auth.service.ts` comments). Don't add th
 
 ## Project Rules
 
-@.claude/rules/nestjs-feature-pattern.md
-@.claude/rules/database.md
-@.claude/rules/conventions.md
+@~/.claude/rules/nestjs-feature-pattern.md
+@~/.claude/rules/database.md
+@~/.claude/rules/conventions.md
 
 ## Automated Hooks
 
