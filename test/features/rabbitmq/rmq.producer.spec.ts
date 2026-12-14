@@ -314,22 +314,22 @@ describe('RmqProducer.send error payload shapes', () => {
     expect(err.getResponse()).toMatchObject({ message: 'no status here' });
   });
 
-  it('stringifies a non-Error primitive rejection into the message', async () => {
+  it('answers a non-Error primitive rejection with the generic message', async () => {
     user.send.mockReturnValue(throwError(() => 'plain string failure'));
 
     const err = await failWith();
 
     expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
-    expect(err.getResponse()).toMatchObject({ message: 'plain string failure' });
+    expect(err.getResponse()).toMatchObject({ message: RMQ_INTERNAL_ERROR_MESSAGE });
   });
 
-  it('stringifies a null rejection instead of crashing on the payload', async () => {
+  it('answers a null rejection with the generic message instead of crashing', async () => {
     user.send.mockReturnValue(throwError(() => null));
 
     const err = await failWith();
 
     expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
-    expect(err.getResponse()).toMatchObject({ message: 'null' });
+    expect(err.getResponse()).toMatchObject({ message: RMQ_INTERNAL_ERROR_MESSAGE });
   });
 
   it('passes through errors/serviceName from the responder payload', async () => {
