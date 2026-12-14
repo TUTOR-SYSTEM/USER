@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { Strategy, type Profile } from 'passport-google-oauth20';
@@ -36,12 +36,13 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
   validate(_accessToken: string, _refreshToken: string, profile: Profile): GoogleProfile {
     const email = profile.emails?.[0]?.value;
     if (!email) {
-      throw new Error('Google account has no public email');
+      throw new UnauthorizedException('Google account has no public email');
     }
     // Fail closed: only an explicit `true` lets the email be used to link or create an account.
+    // A 401, not a plain Error: a plain Error ends the callback as a 500.
     const raw = (profile as Profile & { _json?: { email_verified?: boolean } })._json;
     if (raw?.email_verified !== true) {
-      throw new Error('Google account email is not verified');
+      throw new UnauthorizedException('Google account email is not verified');
     }
 
     return {

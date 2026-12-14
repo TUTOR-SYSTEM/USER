@@ -31,7 +31,13 @@ export class TutorLinkService {
 
   async linkStudentsToTutor(actor: LinkActor, dto: LinkStudentsToTutorDto) {
     const tutorId = await this.assertCanActForClass(actor, dto.classId);
-    const linked = await this.repo.setStudentsTutor(dto.studentIds, tutorId);
+    const linked = await this.repo.setStudentsTutor({
+      studentIds: dto.studentIds,
+      tutorId,
+      classId: dto.classId,
+      // A tutor may only link students nobody else manages; ADMIN may reassign.
+      onlyUnassigned: actor.role !== 'ADMIN',
+    });
     return { classId: dto.classId, linked };
   }
 

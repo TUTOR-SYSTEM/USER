@@ -7,6 +7,7 @@ import 'dotenv/config';
 import { resolveRabbitMqUrl } from './features/rabbitmq/rmq-url';
 import { Logger } from '@nestjs/common';
 import { NestFactory, Reflector } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import { AppModule } from './app.module';
 import { ResponseInterceptor } from '@packages/interceptor/response.interceptor';
@@ -48,10 +49,17 @@ async function bootstrap() {
       'Bootstrap',
     );
   }
-  const app = await NestFactory.create(AppModule, {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn', 'log', 'debug', 'verbose'],
   });
   app.enableShutdownHooks();
+  // Behind a proxy (Railway, a load balancer) `req.ip` is the proxy's address, so every client would
+  // share one login-lockout bucket. TRUST_PROXY = number of proxy hops in front of this service.
+  // Unset keeps the old behaviour; never trust more hops than really exist (X-Forwarded-For is spoofable).
+  const trustProxyHops = Number(process.env.TRUST_PROXY);
+  if (Number.isInteger(trustProxyHops) && trustProxyHops > 0) {
+    app.set('trust proxy', trustProxyHops);
+  }
 
   const rmqProducer = app.get(RmqProducer);
 
