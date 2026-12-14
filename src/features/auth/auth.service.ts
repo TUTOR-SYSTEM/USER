@@ -447,16 +447,15 @@ export class AuthService {
         return this.linkProviderIds(existing, { googleId, facebookId });
       }
 
-      // Pre-hijack guard applies to self-registered STUDENT accounts only. Accounts of other roles are
-      // created by an admin/tutor, so their password is not a squatter's and must stay as set.
-      // Both providers only hand over a confirmed address, so the same guard applies to Google and
-      // Facebook; an unverified STUDENT must never keep the squatter's password on provider login.
-      if (existing.role === 'STUDENT') {
-        await this.userService.updateUserPasswordService({
-          id: existing.id,
-          password: randomUUID(),
-        });
-      }
+      // Pre-hijack guard, for every role: an unverified address was never proven by whoever set the
+      // password. A TUTOR/PARENT can change their own email to someone else's address (it then turns
+      // unverified), so keeping the password here would let them sign in to the account the real
+      // owner just claimed. Replacing the password also revokes every existing session. Both providers
+      // only hand over a confirmed address, so the same guard applies to Google and Facebook.
+      await this.userService.updateUserPasswordService({
+        id: existing.id,
+        password: randomUUID(),
+      });
       await this.userService.setEmailVerifiedService({ id: existing.id, emailVerified: true });
       return this.linkProviderIds({ ...existing, emailVerified: true }, { googleId, facebookId });
     }
@@ -996,6 +995,8 @@ export class AuthService {
     try {
       verified = await this.jwtService.verifyAsync(dto.refreshToken, {
         secret: this.jwtTokensConfig.refreshSecret,
+        // Pin the algorithm the tokens are signed with, as the access-token guard does.
+        algorithms: ['HS256'],
       });
     } catch {
       throw new UnauthorizedException(ERROR_MESSAGES.INVALID_OR_EXPIRED_REFRESH_TOKEN);

@@ -81,6 +81,7 @@ const currentPasswordAttemptsRedisKey = (userId: string) => `current-password-at
 
 /** Postgres `unique_violation`. */
 const PG_UNIQUE_VIOLATION = '23505';
+const PRISMA_UNIQUE_VIOLATION = 'P2002';
 
 function omitPassword<T extends { password?: unknown }>(user: T): Omit<T, 'password'> {
   const safe: Partial<T> = { ...user };
@@ -400,7 +401,9 @@ export class UserService {
       return { message: 'User created successfully', data: omitPassword(user) };
     } catch (error) {
       // A concurrent create can pass the pre-check above and then hit the unique index.
-      if ((error as { code?: string }).code === PG_UNIQUE_VIOLATION) {
+      // Prisma reports it as P2002; a raw driver error carries Postgres' own 23505.
+      const code = (error as { code?: string }).code;
+      if (code === PRISMA_UNIQUE_VIOLATION || code === PG_UNIQUE_VIOLATION) {
         throw new ConflictException(ERROR_MESSAGES.ACCOUNT_ALREADY_EXISTS);
       }
       throw error;

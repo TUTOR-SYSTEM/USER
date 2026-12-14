@@ -591,14 +591,16 @@ describe('AuthService', () => {
   });
 
   describe('OAuth sign-in', () => {
-    it('signs in an ADMIN/TUTOR/PARENT account via Google and keeps its password', async () => {
+    it('replaces the password of an unverified TUTOR/PARENT account too (pre-hijack guard)', async () => {
       userService.getUserByField.mockResolvedValue([user({ role: 'TUTOR', emailVerified: false })]);
       await service.googleLoginService({
         email: 'tutor@b.test',
         firstName: 'T',
         lastName: 'U',
       } as never);
-      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      expect(userService.updateUserPasswordService).toHaveBeenCalledWith(
+        expect.objectContaining({ id: USER_ID }),
+      );
       expect(userService.setEmailVerifiedService).toHaveBeenCalledWith({
         id: USER_ID,
         emailVerified: true,
@@ -675,6 +677,19 @@ describe('AuthService', () => {
         id: USER_ID,
         googleId: 'google-sub-1',
       });
+    });
+
+    it('keeps the password of a verified TUTOR account when linking Google', async () => {
+      userService.getUserByField.mockResolvedValueOnce([
+        user({ role: 'TUTOR', emailVerified: true, googleId: null }),
+      ]);
+      await service.googleLoginService({
+        email: 'tutor@b.test',
+        firstName: 'T',
+        lastName: 'U',
+        googleId: 'google-sub-5',
+      } as never);
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
     });
 
     it('stores the Google id on an existing verified STUDENT that has none yet', async () => {

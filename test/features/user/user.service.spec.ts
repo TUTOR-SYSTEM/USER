@@ -197,6 +197,19 @@ describe('UserService', () => {
       });
     });
 
+    it.each(['P2002', '23505'])(
+      'answers a concurrent duplicate (%s on insert) with 409 ACCOUNT_ALREADY_EXISTS',
+      async (code) => {
+        repo.create.mockRejectedValueOnce(Object.assign(new Error('dup'), { code }));
+
+        const err = await service
+          .createUserService({ ...base, username: 'race' } as never)
+          .catch((e: unknown) => e);
+        expect(err).toBeInstanceOf(ConflictException);
+        expect(err).toMatchObject({ message: ERROR_MESSAGES.ACCOUNT_ALREADY_EXISTS });
+      },
+    );
+
     it('stores a bcrypt hash, never the plain password, and defaults the role to STUDENT', async () => {
       await service.createUserService({ ...base, username: 'bao' } as never);
 
