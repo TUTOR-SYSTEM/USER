@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/database.module';
+import { Prisma } from 'src/generated/prisma/client';
 
 /**
  * Reads and writes the tutor/parent link on `users` (`tutor_id`, `parent_id`) for the class flow.
@@ -16,10 +17,37 @@ export class TutorLinkRepository {
     return rows[0]?.tutorId ?? null;
   }
 
-  /** Sets the managing tutor on the given students (STUDENT role only). Returns rows updated. */
-  async setStudentsTutor(studentIds: string[], tutorId: string): Promise<number> {
+  /**
+   * Sets the managing tutor on the given students (STUDENT role only). Returns rows updated.
+   * Only students enrolled in `classId` are touched, so a caller cannot pull in arbitrary student ids.
+   * With `onlyUnassigned` (a TUTOR acting), a student another tutor manages is left as it is: moving a
+   * student between tutors stays an ADMIN action.
+   */
+  async setStudentsTutor({
+    studentIds,
+    tutorId,
+    classId,
+    onlyUnassigned,
+  }: {
+    studentIds: string[];
+    tutorId: string;
+    classId: string;
+    onlyUnassigned: boolean;
+  }): Promise<number> {
+    if (studentIds.length === 0) return 0;
+    const enrolled = await this.db.$queryRaw<{ studentId: string }[]>`
+      SELECT cs.student_id AS "studentId"
+      FROM class_students cs
+      WHERE cs.class_id = ${classId}::uuid
+        AND cs.student_id IN (${Prisma.join(studentIds)})`;
+    if (enrolled.length === 0) return 0;
+
     const { count } = await this.db.user.updateMany({
-      where: { id: { in: studentIds }, role: 'STUDENT' },
+      where: {
+        id: { in: enrolled.map((r) => r.studentId) },
+        role: 'STUDENT',
+        ...(onlyUnassigned ? { OR: [{ tutorId: null }, { tutorId }] } : {}),
+      },
       data: { tutorId },
     });
     return count;

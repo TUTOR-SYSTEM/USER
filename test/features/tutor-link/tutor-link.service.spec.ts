@@ -34,7 +34,12 @@ describe('TutorLinkService', () => {
         { id: TUTOR, role: 'TUTOR' },
         { classId: CLASS_ID, studentIds: [STUDENT] },
       );
-      expect(repo.setStudentsTutor).toHaveBeenCalledWith([STUDENT], TUTOR);
+      expect(repo.setStudentsTutor).toHaveBeenCalledWith({
+        studentIds: [STUDENT],
+        tutorId: TUTOR,
+        classId: CLASS_ID,
+        onlyUnassigned: true,
+      });
     });
 
     it('refuses a tutor acting for a class they do not teach', async () => {
@@ -52,7 +57,12 @@ describe('TutorLinkService', () => {
         { id: OTHER, role: 'ADMIN' },
         { classId: CLASS_ID, studentIds: [STUDENT] },
       );
-      expect(repo.setStudentsTutor).toHaveBeenCalledWith([STUDENT], TUTOR);
+      expect(repo.setStudentsTutor).toHaveBeenCalledWith({
+        studentIds: [STUDENT],
+        tutorId: TUTOR,
+        classId: CLASS_ID,
+        onlyUnassigned: false,
+      });
     });
 
     it('refuses a role that is neither TUTOR nor ADMIN', async () => {
