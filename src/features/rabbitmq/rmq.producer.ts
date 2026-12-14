@@ -80,7 +80,16 @@ interface RpcErrorPayload {
   message?: string | string[];
   errors?: unknown;
   serviceName?: string;
+  /** Raw cause of a transport/local failure. Logged only, never sent back to the caller. */
+  detail?: string;
 }
+
+/**
+ * What the caller sees for a failure that is not a downstream RPC error (broker down, wrong
+ * credentials, a local exception). The raw cause can hold the broker URL with its user and password,
+ * or internal host names, so it goes to the log only.
+ */
+export const RMQ_INTERNAL_ERROR_MESSAGE = 'Internal service error';
 
 function toRpcErrorPayload(raw: unknown): RpcErrorPayload {
   if (typeof raw === 'object' && raw !== null && !(raw instanceof Error)) {
@@ -95,11 +104,19 @@ function toRpcErrorPayload(raw: unknown): RpcErrorPayload {
     }
     // Not a real RPC error payload — e.g. an amqplib/amqp-connection-manager connection
     // failure shaped like `{ err: {}, url: '...' }` (wrong RABBITMQ_URL/credentials, broker
-    // down). Stringify it so the real cause surfaces instead of a generic fallback message.
-    return { statusCode: HttpStatus.INTERNAL_SERVER_ERROR, message: JSON.stringify(obj) };
+    // down). The real cause goes to the log (`detail`); the caller gets a generic message.
+    return {
+      statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+      message: RMQ_INTERNAL_ERROR_MESSAGE,
+      detail: JSON.stringify(obj),
+    };
   }
-  const message = raw instanceof Error ? raw.message : String(raw);
-  return { statusCode: HttpStatus.INTERNAL_SERVER_ERROR, message };
+  const detail = raw instanceof Error ? raw.message : String(raw);
+  return {
+    statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
+    message: RMQ_INTERNAL_ERROR_MESSAGE,
+    detail,
+  };
 }
 
 @Injectable()
@@ -194,7 +211,8 @@ export class RmqProducer implements OnModuleDestroy {
           const payload = toRpcErrorPayload(error);
           this.logger.error(
             `[SEND-FAILED] ${pattern} correlationId=${correlationId} traceId=${traceId} attempts=${attempt} totalDuration=${totalDuration}ms error=${
-              Array.isArray(payload.message) ? payload.message.join(', ') : payload.message
+              payload.detail ??
+              (Array.isArray(payload.message) ? payload.message.join(', ') : payload.message)
             }`,
           );
 
