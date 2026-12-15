@@ -216,7 +216,7 @@ export class AuthService {
    * Counts this sign-in attempt before its password is checked, then refuses it when a counter is
    * already past its limit. INCR is atomic on Redis, so parallel attempts each take their own slot:
    * a burst of guesses cannot all pass a check that the others have not incremented yet. Every
-   * attempt counts (successes too), so the account-wide counter works as a rate limit per window.
+   * attempt counts while it is in flight; a successful sign-in then clears both counters.
    * Runs before the account lookup, so a locked identifier gets the same answer whether or not the
    * account exists. Fails closed (503) when Redis cannot be reached.
    */
@@ -282,10 +282,17 @@ export class AuthService {
     return this.loginAttemptWindowSeconds;
   }
 
-  /** A successful sign-in clears the counter. Best effort: a missed delete only leaves the window. */
+  /**
+   * A successful sign-in clears both counters: the (IP, account) one and the account-wide one.
+   * Leaving the account-wide counter would count the owner's own successful sign-ins, so someone who
+   * signs in often (several devices, a shared class PC) would lock themselves out after
+   * `LOGIN_ACCOUNT_MAX_ATTEMPTS` sign-ins in one window. Best effort: a missed delete only leaves the window.
+   */
   private clearLoginFailures(identifier: string): void {
     this.rmqProducer
-      .emit('redis.del', { keys: [loginFailureRedisKey(identifier)] })
+      .emit('redis.del', {
+        keys: [loginFailureRedisKey(identifier), loginFailureRedisKey(accountOf(identifier))],
+      })
       .catch((error: unknown) => this.logger.warn('Failed to clear login failures', error));
   }
 
@@ -443,6 +450,12 @@ export class AuthService {
       if (facebookId && existing.facebookId && existing.facebookId !== facebookId) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
       }
+      // Facebook does not tell us whether the address was confirmed (no `email_verified` claim like
+      // Google's), so a Facebook sign-in is never enough to take over an existing account by its
+      // email. Only an account that is already bound to this Facebook id signs in here.
+      if (facebookId && existing.facebookId !== facebookId) {
+        throw new UnauthorizedException(ERROR_MESSAGES.FACEBOOK_LINK_REQUIRES_SIGN_IN);
+      }
       if (existing.emailVerified) {
         return this.linkProviderIds(existing, { googleId, facebookId });
       }
@@ -450,8 +463,8 @@ export class AuthService {
       // Pre-hijack guard, for every role: an unverified address was never proven by whoever set the
       // password. A TUTOR/PARENT can change their own email to someone else's address (it then turns
       // unverified), so keeping the password here would let them sign in to the account the real
-      // owner just claimed. Replacing the password also revokes every existing session. Both providers
-      // only hand over a confirmed address, so the same guard applies to Google and Facebook.
+      // owner just claimed. Replacing the password also revokes every existing session. Only Google
+      // reaches this point: Facebook never takes over an account that is not already bound to it.
       await this.userService.updateUserPasswordService({
         id: existing.id,
         password: randomUUID(),
@@ -634,8 +647,8 @@ export class AuthService {
 
   // TODO: login with google account ...
   async facebookLoginService(profile: FacebookProfile): Promise<LoginResponseDto> {
-    // The strategy only accepts a Facebook-confirmed email, so the same pre-hijack guard as Google
-    // applies and the Facebook id is persisted for the account.
+    // An existing account signs in with Facebook only once it is already bound to this Facebook id
+    // (see findOrCreateOAuthUser); a new address gets a new account bound to it.
     return this.issueLoginResponse(
       await this.findOrCreateOAuthUser(profile, { facebookId: profile.facebookId }),
     );

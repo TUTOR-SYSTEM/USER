@@ -73,7 +73,7 @@ describe('StudentService.create — account-created mails', () => {
     });
   });
 
-  it('flags the student and a typed-password parent, but not a generated-password parent, as mustChangePassword', async () => {
+  it('flags the student and the parent as mustChangePassword, whether the parent password was typed or generated', async () => {
     await service.create(
       {
         studentName: 'Nguyen Van A',
@@ -86,7 +86,7 @@ describe('StudentService.create — account-created mails', () => {
       TUTOR,
     );
     expect(repo.createStudentWithNewParent.mock.calls[0][1].mustChangePassword).toBe(true);
-    expect(repo.createStudentWithNewParent.mock.calls[0][0].mustChangePassword).toBe(false);
+    expect(repo.createStudentWithNewParent.mock.calls[0][0].mustChangePassword).toBe(true);
 
     await service.create(
       {

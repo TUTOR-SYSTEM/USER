@@ -369,8 +369,9 @@ export class StudentService {
       // `users.email` is UNIQUE: a parent without an email gets a unique placeholder, like students do.
       email: dto.parentEmail || `${username}@no-email.local`,
       password: await hashData(password),
-      // Only a generated parent password is temporary; a parent password typed by the creator is kept.
-      mustChangePassword: !dto.parentPassword,
+      // The creator (tutor/admin) knows this password either way, typed or generated, and it is also
+      // sent by mail, so the parent must replace it on first sign-in.
+      mustChangePassword: true,
       username,
       firstName,
       lastName,
