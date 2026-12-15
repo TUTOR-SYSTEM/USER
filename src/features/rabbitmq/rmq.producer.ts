@@ -171,9 +171,9 @@ export class RmqProducer implements OnModuleDestroy {
     maxRetries: number = 2,
   ): Promise<TResponse> {
     const client = this.clients[resolveRmqTarget(pattern)];
-    const { record, headers } = withTraceHeaders(
-      withRpcSignature(withIdentitySeal(message, pattern), pattern),
-    );
+    const seal = () => withRpcSignature(withIdentitySeal(message, pattern), pattern);
+    // First seal outside the loop, so a missing RPC_ACTOR_SECRET fails at once instead of retrying.
+    const { record: firstRecord, headers } = withTraceHeaders(seal());
     const correlationId = headers[CORRELATION_ID_HEADER];
     const traceId = headers[TRACE_ID_HEADER];
     const totalStartTime = Date.now();
@@ -181,6 +181,10 @@ export class RmqProducer implements OnModuleDestroy {
 
     for (let attempt = 1; attempt <= maxRetries + 1; attempt++) {
       const attemptStartTime = Date.now();
+      // third-service honours each rpcSig / identity seal once (replay guard), so a retry that
+      // reused the first attempt's signature would get 403. Re-seal every retry; the backoff
+      // below guarantees a new timestamp. Same trace headers, so it stays one logical call.
+      const record = attempt === 1 ? firstRecord : new RmqRecord<TRequest>(seal(), { headers });
 
       this.logger.log(
         `[SEND-START] ${pattern} attempt=${attempt}/${maxRetries + 1} correlationId=${correlationId} traceId=${traceId} timeoutMs=${finalTimeoutMs}`,

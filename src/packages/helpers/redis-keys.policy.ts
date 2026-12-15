@@ -19,6 +19,15 @@ export const SENSITIVE_KEY_PREFIXES: readonly string[] = [
   'current-password-attempts:',
   'forgot-password-rate:',
   'login-fail:',
+  // Kept in step with third-service's copy (third PR #24): third now refuses these unless signed,
+  // so an unsigned call fails with 403 and breaks reset-password, verify-email resend and the
+  // actor replay check. They are counters written by `user` (see INCR_ALLOWED_PREFIXES below).
+  'reset-password-email-attempts:',
+  'reset-password-email-window:',
+  'verify-email-resend-rate:',
+  'rpc-actor-replay:',
+  // rpcSig / identity-seal replay markers written by third itself.
+  'rpc-replay:',
 ];
 
 /** Read-only calls on these families need no signature (the gateway's session check reads them). */
