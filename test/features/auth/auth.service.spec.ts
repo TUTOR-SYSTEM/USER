@@ -607,27 +607,49 @@ describe('AuthService', () => {
       });
     });
 
-    it('applies the pre-hijack guard to an unverified Facebook account too', async () => {
+    it('does not hand an existing account over to a Facebook sign-in by email', async () => {
       userService.getUserByField.mockResolvedValue([
         user({ role: 'STUDENT', emailVerified: false }),
       ]);
-      await service.facebookLoginService({
-        email: 'parent@b.test',
-        firstName: 'P',
-        lastName: 'U',
-        facebookId: 'fb-1',
-      } as never);
-      expect(userService.updateUserPasswordService).toHaveBeenCalledWith(
-        expect.objectContaining({ id: USER_ID }),
-      );
-      expect(userService.setEmailVerifiedService).toHaveBeenCalledWith({
-        id: USER_ID,
-        emailVerified: true,
-      });
-      expect(userService.linkFacebookIdService).toHaveBeenCalledWith({
-        id: USER_ID,
-        facebookId: 'fb-1',
-      });
+      await expect(
+        service.facebookLoginService({
+          email: 'parent@b.test',
+          firstName: 'P',
+          lastName: 'U',
+          facebookId: 'fb-1',
+        } as never),
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.FACEBOOK_LINK_REQUIRES_SIGN_IN });
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      expect(userService.setEmailVerifiedService).not.toHaveBeenCalled();
+      expect(userService.linkFacebookIdService).not.toHaveBeenCalled();
+    });
+
+    it('does not link Facebook to a verified account that has no Facebook id yet', async () => {
+      userService.getUserByField.mockResolvedValue([user({ emailVerified: true })]);
+      await expect(
+        service.facebookLoginService({
+          email: 'student@example.test',
+          firstName: 'A',
+          lastName: 'B',
+          facebookId: 'fb-1',
+        } as never),
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.FACEBOOK_LINK_REQUIRES_SIGN_IN });
+      expect(userService.linkFacebookIdService).not.toHaveBeenCalled();
+    });
+
+    it('signs in an account already bound to the same Facebook id', async () => {
+      userService.getUserByField.mockResolvedValue([
+        user({ emailVerified: true, facebookId: 'fb-1' }),
+      ]);
+      await expect(
+        service.facebookLoginService({
+          email: 'student@example.test',
+          firstName: 'A',
+          lastName: 'B',
+          facebookId: 'fb-1',
+        } as never),
+      ).resolves.toBeDefined();
+      expect(userService.linkFacebookIdService).not.toHaveBeenCalled();
     });
 
     it('creates a new social account as TUTOR', async () => {

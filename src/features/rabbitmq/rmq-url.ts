@@ -34,3 +34,20 @@ export function resolveRabbitMqUrl(env: NodeJS.ProcessEnv = process.env): string
   const path = vhost && vhost !== '/' ? `/${encodeURIComponent(vhost.replace(/^\//, ''))}` : '';
   return `${protocol}://${auth}${host}:${port}${path}`;
 }
+
+/** Local broker for development only (`docker compose` default user). */
+const LOCAL_RABBITMQ_URL = 'amqp://guest:guest@localhost:5672';
+
+/**
+ * The broker URL to connect to. Outside production a missing config falls back to the local
+ * broker; in production it fails at boot, so a missing variable never silently points the service
+ * at `guest:guest@localhost`.
+ */
+export function rabbitMqUrlOrLocalDefault(env: NodeJS.ProcessEnv = process.env): string {
+  const url = resolveRabbitMqUrl(env);
+  if (url) return url;
+  if (env.NODE_ENV === 'production') {
+    throw new Error('RABBITMQ_URL (or RABBITMQ_HOST) must be set in production');
+  }
+  return LOCAL_RABBITMQ_URL;
+}

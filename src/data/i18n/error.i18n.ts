@@ -44,6 +44,10 @@ export const ERROR_TRANSLATIONS = {
     en: 'Invalid credentials',
   },
   INVALID_PASSWORD: { vi: 'Mật khẩu không đúng', en: 'Invalid password' },
+  FACEBOOK_LINK_REQUIRES_SIGN_IN: {
+    vi: 'Email này đã có tài khoản. Hãy đăng nhập bằng mật khẩu hoặc Google trước khi dùng Facebook',
+    en: 'This email already has an account. Sign in with your password or Google before using Facebook',
+  },
   MUST_CHANGE_PASSWORD: {
     vi: 'Bạn phải đổi mật khẩu tạm thời trước khi tiếp tục',
     en: 'You must change your temporary password first',
