@@ -49,6 +49,19 @@ function withTraceHeaders<T>(message: T): {
   return { record: new RmqRecord<T>(message, { headers }), headers };
 }
 
+let lastSignatureTs = 0;
+
+/**
+ * Timestamp for a signature or an identity seal: the wall clock, but never the same value twice in
+ * this process. third-service honours each signature once (replay guard), and two identical messages
+ * signed in the same millisecond (say the same `redis.del` emitted twice) would carry the same
+ * signature, so the second would be refused as a replay.
+ */
+export function nextSignatureTs(now: number = Date.now()): number {
+  lastSignatureTs = now > lastSignatureTs ? now : lastSignatureTs + 1;
+  return lastSignatureTs;
+}
+
 /**
  * Signs a message whose pattern the third-service verifies (report F-01, F-07): `email.*` always,
  * `redis.*` on a sensitive key family. Other messages pass through unchanged.
@@ -59,7 +72,7 @@ function withRpcSignature<T>(message: T, pattern: string): T {
   if (!secret) {
     throw new Error(`RPC_ACTOR_SECRET must be set to sign ${pattern}`);
   }
-  return signRpcMessage(message as object, pattern, secret) as unknown as T;
+  return signRpcMessage(message as object, pattern, secret, nextSignatureTs()) as unknown as T;
 }
 
 /**
@@ -72,7 +85,7 @@ function withIdentitySeal<T>(message: T, pattern: string): T {
   if (!secret) {
     throw new Error(`RPC_ACTOR_SECRET must be set to forward a user identity for ${pattern}`);
   }
-  return sealRpcIdentity(message, pattern, secret);
+  return sealRpcIdentity(message, pattern, secret, nextSignatureTs());
 }
 
 interface RpcErrorPayload {

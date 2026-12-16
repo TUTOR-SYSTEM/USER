@@ -13,12 +13,14 @@ import { JwtAuthGuard, LanguageGuard } from './packages/guards';
 import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { RmqModule } from './features/rabbitmq/rmq.module';
+import { HttpThrottleModule } from './features/throttler/throttler.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({
       isGlobal: true,
     }),
+    HttpThrottleModule,
     RmqModule,
     DatabaseModule,
     UserModule,
