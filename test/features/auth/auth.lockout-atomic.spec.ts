@@ -281,10 +281,22 @@ describe('AuthService atomic reset and per-account lockout', () => {
       await service.loginService({ email: EMAIL, password: 'correct-password' });
 
       expect(rmq.emit).toHaveBeenCalledWith('redis.del', {
-        keys: [expect.stringMatching(/^login-fail:[0-9a-f]{64}$/)],
+        keys: [
+          expect.stringMatching(/^login-fail:[0-9a-f]{64}$/),
+          expect.stringMatching(/^login-fail:[0-9a-f]{64}$/),
+        ],
       });
-      // The (IP, account) counter is cleared. The account-wide counter stays, on purpose (#4).
-      expect([...rmq.store.keys()].filter((k) => k.startsWith('login-fail:'))).toHaveLength(1);
+      // Both the (IP, account) counter and the account-wide counter are cleared.
+      expect([...rmq.store.keys()].filter((k) => k.startsWith('login-fail:'))).toHaveLength(0);
+    });
+
+    it('does not lock the owner out after many successful sign-ins in one window', async () => {
+      const service = build({ LOGIN_ACCOUNT_MAX_ATTEMPTS: '3' });
+      for (let i = 0; i < 5; i += 1) {
+        await expect(
+          service.loginService({ email: EMAIL, password: 'correct-password' }, `10.0.1.${i}`),
+        ).resolves.toBeDefined();
+      }
     });
 
     it('locks an account across IPs after the account-wide limit, even if no single IP is locked', async () => {

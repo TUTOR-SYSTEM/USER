@@ -35,7 +35,7 @@ import {
 } from '@packages/entities/auth';
 import { ApiResponse, Public } from '@packages/decorators';
 import { ZodValidationPipe } from '@packages/pipes';
-import { setRefreshCookie } from '@packages/helpers/refresh-cookie.helper';
+import { readRefreshCookie, setRefreshCookie } from '@packages/helpers/refresh-cookie.helper';
 import type { FacebookProfile, GoogleProfile } from '@packages/strategy';
 import { AuthService } from './auth.service';
 
@@ -190,19 +190,37 @@ export class AuthController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['refreshToken'],
       properties: {
-        refreshToken: { type: 'string', description: 'Refresh token issued during login' },
+        refreshToken: {
+          type: 'string',
+          description:
+            'Refresh token issued during login. Optional when the httpOnly `refresh_token` cookie is sent.',
+        },
       },
     },
   })
   @SwaggerResponse({ status: 200, description: 'Token refreshed successfully' })
   @SwaggerResponse({ status: 401, description: 'Invalid or expired refresh token' })
   @ApiResponse({ statusCode: StatusCodes.OK, message: 'Token refreshed' })
-  refresh(
-    @Body(new ZodValidationPipe<RefreshTokenBodyDto>(refreshTokenBodySchema))
-    body: RefreshTokenBodyDto,
-  ): unknown {
+  async refresh(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() rawBody: unknown,
+  ): Promise<unknown> {
+    // Sign-in (Google/Facebook) leaves the refresh token only in the httpOnly cookie, so read it
+    // first, like the gateway does, and rotate the cookie. A body token is still accepted for clients
+    // that keep it themselves; those get the new refresh token back in the body as before.
+    const cookieToken = readRefreshCookie(req);
+    if (cookieToken) {
+      const { refreshToken, ...body } = await this.authService.refreshTokens({
+        refreshToken: cookieToken,
+      });
+      setRefreshCookie(res, refreshToken, this.configService);
+      return body;
+    }
+    const body = new ZodValidationPipe<RefreshTokenBodyDto>(refreshTokenBodySchema).transform(
+      rawBody,
+    );
     return this.authService.refreshTokens(body);
   }
 

@@ -4,11 +4,12 @@
 // runs inside `NestFactory.create()` below). Without this, RmqProducer's ClientProxy
 // silently falls back to `amqp://guest:guest@localhost:5672` instead of the real URL.
 import 'dotenv/config';
-import { resolveRabbitMqUrl } from './features/rabbitmq/rmq-url';
+import { rabbitMqUrlOrLocalDefault } from './features/rabbitmq/rmq-url';
 import { Logger } from '@nestjs/common';
 import { NestFactory, Reflector } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import helmet from 'helmet';
 import { AppModule } from './app.module';
 import { ResponseInterceptor } from '@packages/interceptor/response.interceptor';
 import { ErrorInterceptor } from '@packages/interceptor';
@@ -74,7 +75,7 @@ async function bootstrap() {
     {
       transport: Transport.RMQ,
       options: {
-        urls: [resolveRabbitMqUrl() ?? 'amqp://guest:guest@localhost:5672'],
+        urls: [rabbitMqUrlOrLocalDefault()],
         queue: process.env.USER_QUEUE ?? 'user_queue',
         queueOptions: { durable: true },
         prefetchCount: 10,
@@ -102,6 +103,9 @@ async function bootstrap() {
     process.env.CORS_ALLOWED_ORIGINS ?? process.env.CORS_ORIGIN ?? '',
   );
   app.enableCors({ origin: corsOrigins.length > 0 ? corsOrigins : false, credentials: true });
+  // Standard security headers (no MIME sniffing, frame denial, HSTS, no X-Powered-By, ...). CSP is
+  // left off: this service answers JSON, and the default policy would block the Swagger UI scripts.
+  app.use(helmet({ contentSecurityPolicy: false }));
   app.useGlobalInterceptors(new ResponseInterceptor(app.get(Reflector)));
   app.useGlobalInterceptors(new ErrorInterceptor());
   app.useGlobalFilters(new HttpExceptionFilter());

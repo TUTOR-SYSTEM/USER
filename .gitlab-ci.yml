@@ -24,7 +24,9 @@ stages:
 install:
   stage: install
   script:
-    - npm install
+    # Same lockfile as the Docker image (bun.lock), so CI tests what ships, like third-service.
+    - npm install -g bun@1
+    - bun install --frozen-lockfile
   artifacts:
     paths:
       - node_modules/

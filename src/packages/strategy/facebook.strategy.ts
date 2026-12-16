@@ -46,7 +46,8 @@ export class FacebookStrategy extends PassportStrategy(Strategy, 'facebook') {
   }
 
   validate(_accessToken: string, _refreshToken: string, profile: Profile): FacebookProfile {
-    // Facebook only returns emails the account has confirmed, so no verification flag is checked.
+    // Facebook gives no `email_verified` claim, so AuthService never takes over an existing account
+    // by this email; it only signs in an account already bound to this Facebook id.
     const email = profile.emails?.[0]?.value;
     if (!email) {
       throw new BadRequestException('Facebook account has no public email');
