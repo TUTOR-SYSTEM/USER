@@ -1,8 +1,8 @@
 import { Body, Controller, Get, HttpCode, Ip, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  FacebookOAuthCallbackGuard,
-  FacebookOAuthStartGuard,
+  // FacebookOAuthCallbackGuard, // Facebook login disabled
+  // FacebookOAuthStartGuard,
   GoogleOAuthCallbackGuard,
   GoogleOAuthStartGuard,
 } from '@packages/guards/oauth-state.guard';
@@ -36,11 +36,12 @@ import {
 import { ApiResponse, Public } from '@packages/decorators';
 import { ZodValidationPipe } from '@packages/pipes';
 import { readRefreshCookie, setRefreshCookie } from '@packages/helpers/refresh-cookie.helper';
-import type { FacebookProfile, GoogleProfile } from '@packages/strategy';
+// import type { FacebookProfile } from '@packages/strategy'; // Facebook login disabled
+import type { GoogleProfile } from '@packages/strategy';
 import { AuthService } from './auth.service';
 
 type RequestWithGoogleProfile = Request & { user: GoogleProfile };
-type RequestWithFacebookProfile = Request & { user: FacebookProfile };
+// type RequestWithFacebookProfile = Request & { user: FacebookProfile };
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -344,48 +345,50 @@ export class AuthController {
     res.redirect(redirectUrl.toString());
   }
 
-  // GET /auth/facebook
-  @Public()
-  @Get('facebook')
-  @UseGuards(FacebookOAuthStartGuard)
-  @ApiOperation({
-    summary: 'Facebook OAuth login',
-    description: 'Redirect to Facebook consent screen for authentication',
-  })
-  @SwaggerResponse({ status: 302, description: 'Redirects to Facebook' })
-  facebookAuth(): void {
-    // Guard redirects to Facebook's consent screen; no body to return.
-  }
-
-  // GET /auth/facebook/callback
-  @Public()
-  @Get('facebook/callback')
-  @UseGuards(FacebookOAuthCallbackGuard)
-  @ApiOperation({
-    summary: 'Facebook OAuth callback',
-    description: 'Handle Facebook OAuth callback and return JWT tokens',
-  })
-  @SwaggerResponse({
-    status: 302,
-    description:
-      'Redirects to the frontend with the access token in the URL fragment (#accessToken=...). The refresh token is set as an httpOnly cookie.',
-  })
-  async facebookAuthCallback(
-    @Req() req: RequestWithFacebookProfile,
-    @Res() res: Response,
-  ): Promise<void> {
-    const { accessToken, refreshToken } = await this.authService.facebookLoginService(req.user);
-
-    const redirectBase =
-      this.configService.get<string>('FACEBOOK_OAUTH_REDIRECT_URL') ??
-      this.configService.get<string>('GOOGLE_OAUTH_REDIRECT_URL') ??
-      'http://localhost:3000/oauth/callback';
-    // The refresh token never travels in the URL: it is set as an httpOnly cookie on this response.
-    // The access token goes in the fragment, which browsers do not send to servers or in Referer.
-    setRefreshCookie(res, refreshToken, this.configService);
-    const redirectUrl = new URL(redirectBase);
-    redirectUrl.hash = new URLSearchParams({ accessToken }).toString();
-
-    res.redirect(redirectUrl.toString());
-  }
+  // TEMPORARILY DISABLED: Facebook login. Uncomment this block and the Facebook imports/types
+  // (and FacebookStrategy in auth.module.ts) to re-enable.
+  // // GET /auth/facebook
+  // @Public()
+  // @Get('facebook')
+  // @UseGuards(FacebookOAuthStartGuard)
+  // @ApiOperation({
+  //   summary: 'Facebook OAuth login',
+  //   description: 'Redirect to Facebook consent screen for authentication',
+  // })
+  // @SwaggerResponse({ status: 302, description: 'Redirects to Facebook' })
+  // facebookAuth(): void {
+  //   // Guard redirects to Facebook's consent screen; no body to return.
+  // }
+  //
+  // // GET /auth/facebook/callback
+  // @Public()
+  // @Get('facebook/callback')
+  // @UseGuards(FacebookOAuthCallbackGuard)
+  // @ApiOperation({
+  //   summary: 'Facebook OAuth callback',
+  //   description: 'Handle Facebook OAuth callback and return JWT tokens',
+  // })
+  // @SwaggerResponse({
+  //   status: 302,
+  //   description:
+  //     'Redirects to the frontend with the access token in the URL fragment (#accessToken=...). The refresh token is set as an httpOnly cookie.',
+  // })
+  // async facebookAuthCallback(
+  //   @Req() req: RequestWithFacebookProfile,
+  //   @Res() res: Response,
+  // ): Promise<void> {
+  //   const { accessToken, refreshToken } = await this.authService.facebookLoginService(req.user);
+  //
+  //   const redirectBase =
+  //     this.configService.get<string>('FACEBOOK_OAUTH_REDIRECT_URL') ??
+  //     this.configService.get<string>('GOOGLE_OAUTH_REDIRECT_URL') ??
+  //     'http://localhost:3000/oauth/callback';
+  //   // The refresh token never travels in the URL: it is set as an httpOnly cookie on this response.
+  //   // The access token goes in the fragment, which browsers do not send to servers or in Referer.
+  //   setRefreshCookie(res, refreshToken, this.configService);
+  //   const redirectUrl = new URL(redirectBase);
+  //   redirectUrl.hash = new URLSearchParams({ accessToken }).toString();
+  //
+  //   res.redirect(redirectUrl.toString());
+  // }
 }
