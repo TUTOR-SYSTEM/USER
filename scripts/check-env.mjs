@@ -8,7 +8,7 @@
  * Cách dùng:
  *   node scripts/check-env.mjs                      # kiểm tra ./docker.env (file env của compose)
  *   node scripts/check-env.mjs .env                 # kiểm tra file khác
- *   node scripts/check-env.mjs --env-file docker.env
+ *   node scripts/check-env.mjs docker.env   (dùng tham số vị trí: Node tự bắt cờ --env-file)
  *
  * Nội dung kiểm tra (bám sát các điểm thực sự gây lỗi trong repo):
  *   - Nội suy của docker-compose.yml: REDIS_PASSWORD, RABBITMQ_USER/PASSWORD

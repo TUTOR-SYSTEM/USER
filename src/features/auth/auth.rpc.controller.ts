@@ -17,7 +17,7 @@ type ClientIpPayload = {
   clientIpSigTs?: number;
 };
 import {
-  facebookProfileSchema,
+  // facebookProfileSchema, // Facebook login disabled
   forgotPasswordSchema,
   googleProfileSchema,
   loginByUserCodeSchema,
@@ -43,7 +43,8 @@ import type {
   VerifyEmailResponseDto,
 } from '@packages/entities/auth';
 import { ZodValidationPipe } from '@packages/pipes';
-import type { FacebookProfile, GoogleProfile } from '@packages/strategy';
+// import type { FacebookProfile } from '@packages/strategy'; // Facebook login disabled
+import type { GoogleProfile } from '@packages/strategy';
 import { AuthService } from './auth.service';
 
 /**
@@ -143,13 +144,15 @@ export class AuthRpcController {
     );
   }
 
-  @MessagePattern('auth.facebookLogin')
-  facebookLogin(
-    @Payload() payload: FacebookProfile & OAuthProfilePayload,
-  ): Promise<LoginResponseDto> {
-    const profile = splitOAuthProfile(payload, 'facebook');
-    return this.authService.facebookLoginService(
-      parseRpcPayload<FacebookProfile>(facebookProfileSchema, profile),
-    );
-  }
+  // TEMPORARILY DISABLED: Facebook login. Uncomment this block and the Facebook imports/types
+  // (and FacebookStrategy in auth.module.ts) to re-enable.
+  // @MessagePattern('auth.facebookLogin')
+  // facebookLogin(
+  //   @Payload() payload: FacebookProfile & OAuthProfilePayload,
+  // ): Promise<LoginResponseDto> {
+  //   const profile = splitOAuthProfile(payload, 'facebook');
+  //   return this.authService.facebookLoginService(
+  //     parseRpcPayload<FacebookProfile>(facebookProfileSchema, profile),
+  //   );
+  // }
 }
