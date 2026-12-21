@@ -16,6 +16,8 @@ const PARENT_ID = '44444444-4444-4444-8444-444444444444';
 
 const mailCalls = (rmq: { send: jest.Mock }) =>
   rmq.send.mock.calls.filter(([pattern]) => pattern === 'email.sendAccountCreated');
+const parentLinkedCalls = (rmq: { send: jest.Mock }) =>
+  rmq.send.mock.calls.filter(([pattern]) => pattern === 'email.sendParentLinked');
 
 describe('StudentService.create — account-created mails', () => {
   let service: StudentService;
@@ -42,11 +44,14 @@ describe('StudentService.create — account-created mails', () => {
       ],
     }).compile();
     service = moduleRef.get(StudentService);
+    jest
+      .spyOn(service as never, 'assertParentEmailCheckAllowed')
+      .mockResolvedValue(undefined as never);
   });
 
   afterEach(() => jest.restoreAllMocks());
 
-  it('mails the student and a newly created parent with their own plaintext passwords', async () => {
+  it('mails the student their password, and a new parent a notice without any password', async () => {
     await service.create(
       {
         studentName: 'Nguyen Van A',
@@ -59,18 +64,32 @@ describe('StudentService.create — account-created mails', () => {
       TUTOR,
     );
 
+    // S5: the student gets credentials; the new parent gets a notice with no password at all.
     const calls = mailCalls(rmq);
-    expect(calls).toHaveLength(2);
+    expect(calls).toHaveLength(1);
     expect(calls[0][1]).toMatchObject({
-      to: 'parent@x.dev',
-      email: 'parent@x.dev',
-      password: 'Parent-Pass-2',
-    });
-    expect(calls[1][1]).toMatchObject({
       to: 'student@x.dev',
       email: 'student@x.dev',
       password: 'Student-Pass-1',
     });
+    const parentCalls = parentLinkedCalls(rmq);
+    expect(parentCalls).toHaveLength(1);
+    expect(parentCalls[0][1]).toEqual({
+      to: 'parent@x.dev',
+      email: 'parent@x.dev',
+      displayName: 'Thi B',
+      setupToken: expect.any(String),
+    });
+    expect(parentCalls[0][1]).not.toHaveProperty('password');
+
+    // the one-time link is stored under parent-setup:<jti> for the parent's id and address
+    const setToken = rmq.send.mock.calls.find(([pattern]) => pattern === 'redis.set');
+    expect(setToken?.[1].key).toBe(`parent-setup:${parentCalls[0][1].setupToken}`);
+    expect(JSON.parse(setToken?.[1].value)).toEqual({
+      userId: expect.any(String),
+      email: 'parent@x.dev',
+    });
+    expect(setToken?.[1].ttlSeconds).toBe(7 * 24 * 60 * 60);
   });
 
   it('flags the student and the parent as mustChangePassword, whether the parent password was typed or generated', async () => {

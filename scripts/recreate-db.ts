@@ -24,8 +24,28 @@ function resolveDatabaseUrl(): string {
   return url.toString();
 }
 
+function databaseName(url: string): string {
+  return new URL(url).pathname.replace(/^\//, '');
+}
+
+/** S13: recreate-db drops every table. Refuse production and require the db name as confirmation. */
+function assertSafeToRecreate(url: string): void {
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('recreate-db refuses to run when NODE_ENV=production');
+  }
+  const dbName = databaseName(url);
+  const confirmArg = process.argv.find((arg) => arg.startsWith('--confirm='));
+  const confirmed = confirmArg?.slice('--confirm='.length);
+  if (!dbName || confirmed !== dbName) {
+    throw new Error(
+      `recreate-db drops all tables. Re-run with --confirm=${dbName || '<database name>'} to proceed`,
+    );
+  }
+}
+
 async function main(): Promise<void> {
   const url = resolveDatabaseUrl();
+  assertSafeToRecreate(url);
   const sql = postgres(url);
 
   console.log('Dropping all tables…');

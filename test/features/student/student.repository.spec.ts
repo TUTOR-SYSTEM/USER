@@ -242,7 +242,14 @@ describe('StudentRepository', () => {
       const { where } = db.user.findMany.mock.calls[0][0];
       expect(where).toEqual({
         AND: [
-          { AND: [{ role: 'STUDENT' }, { tutorId: PARENT_ID }, { gender: 'MALE' }, { isActive: false }] },
+          {
+            AND: [
+              { role: 'STUDENT' },
+              { tutorId: PARENT_ID },
+              { gender: 'MALE' },
+              { isActive: false },
+            ],
+          },
           { id: { in: ['student-1'] } },
         ],
       });

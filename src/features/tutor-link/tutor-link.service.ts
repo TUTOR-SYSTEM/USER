@@ -35,8 +35,8 @@ export class TutorLinkService {
       studentIds: dto.studentIds,
       tutorId,
       classId: dto.classId,
-      // A tutor may only link students nobody else manages; ADMIN may reassign.
-      onlyUnassigned: actor.role !== 'ADMIN',
+      // A tutor may only link students they already manage (S16); ADMIN may assign or reassign.
+      onlyManagedBy: actor.role !== 'ADMIN',
     });
     return { classId: dto.classId, linked };
   }

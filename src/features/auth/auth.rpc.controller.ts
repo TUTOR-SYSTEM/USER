@@ -26,6 +26,7 @@ import {
   refreshTokenBodySchema,
   registerSchema,
   resetPasswordSchema,
+  setupParentPasswordSchema,
   verifyEmailSchema,
 } from '@packages/entities/auth';
 import type {
@@ -39,6 +40,8 @@ import type {
   RegisterResponseDto,
   ResetPasswordDto,
   ResetPasswordResponseDto,
+  SetupParentPasswordDto,
+  SetupParentPasswordResponseDto,
   VerifyEmailDto,
   VerifyEmailResponseDto,
 } from '@packages/entities/auth';
@@ -126,6 +129,14 @@ export class AuthRpcController {
     return this.authService.resetPasswordService(
       parseRpcPayload<ResetPasswordDto>(resetPasswordSchema, dto),
     );
+  }
+
+  @MessagePattern('auth.setupParentPassword')
+  setupParentPassword(
+    @Payload(new ZodValidationPipe<SetupParentPasswordDto>(setupParentPasswordSchema))
+    dto: SetupParentPasswordDto,
+  ): Promise<SetupParentPasswordResponseDto> {
+    return this.authService.setupParentPasswordService(dto);
   }
 
   @MessagePattern('auth.verifyEmail')
