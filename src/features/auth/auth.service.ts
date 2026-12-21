@@ -23,9 +23,16 @@ import type {
   RegisterResponseDto,
   ResetPasswordDto,
   ResetPasswordResponseDto,
+  SetupParentPasswordDto,
+  SetupParentPasswordResponseDto,
   VerifyEmailDto,
   VerifyEmailResponseDto,
 } from '@packages/entities/auth';
+import {
+  PARENT_SETUP_TTL_SECONDS,
+  parentSetupRedisKey,
+  parseParentSetupToken,
+} from '@packages/helpers/parent-setup.helper';
 import {
   compareData,
   hashData,
@@ -886,6 +893,50 @@ export class AuthService {
    * Sends the sign-up verification mail again. Same answer for every address; only an unverified,
    * active account with a real mailbox gets the mail. Counted per address, like the reset code.
    */
+  /**
+   * S5 follow-up: a parent created by a tutor/admin sets their own password through the one-time link
+   * in the mail. Consuming the token (GETDEL) proves the mailbox; the password is never sent by mail.
+   * Also marks the address as verified. Single use, like verify-email.
+   */
+  async setupParentPasswordService(
+    dto: SetupParentPasswordDto,
+  ): Promise<SetupParentPasswordResponseDto> {
+    const raw = await this.redisGetAndDelete(
+      parentSetupRedisKey(dto.token),
+      ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE,
+    );
+    const token = parseParentSetupToken(raw);
+    if (!token || !raw) {
+      throw new BadRequestException(ERROR_MESSAGES.INVALID_PARENT_SETUP_TOKEN);
+    }
+
+    try {
+      const [user] = await this.userService.getUserByField({ field: 'id', value: token.userId });
+      // Only a PARENT account whose address is still the one the link was issued to.
+      if (
+        !user ||
+        user.role !== 'PARENT' ||
+        user.email !== token.email ||
+        user.isActive === false
+      ) {
+        throw new BadRequestException(ERROR_MESSAGES.INVALID_PARENT_SETUP_TOKEN);
+      }
+      await this.updateUserPasswordService({ userId: token.userId, password: dto.password });
+      await this.userService.setEmailVerifiedService({ id: token.userId, emailVerified: true });
+    } catch (error) {
+      if (this.isInfrastructureFailure(error)) {
+        await this.restoreConsumedValue(
+          parentSetupRedisKey(dto.token),
+          raw,
+          PARENT_SETUP_TTL_SECONDS,
+        );
+      }
+      throw error;
+    }
+
+    return { ok: true };
+  }
+
   async resendVerifyEmailService(dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
     const email = normalizeEmail(dto.email);
     const [user] = await this.userService.getUserByField({ field: 'email', value: email });

@@ -27,7 +27,7 @@ describe('TutorLinkRepository.setStudentsTutor', () => {
       studentIds: [ENROLLED, NOT_ENROLLED],
       tutorId: TUTOR,
       classId: CLASS_ID,
-      onlyUnassigned: false,
+      onlyManagedBy: false,
     });
     expect(db.user.updateMany).toHaveBeenCalledWith({
       where: { id: { in: [ENROLLED] }, role: 'STUDENT' },
@@ -35,19 +35,19 @@ describe('TutorLinkRepository.setStudentsTutor', () => {
     });
   });
 
-  it('leaves students of another tutor alone when a TUTOR acts', async () => {
+  it('leaves unassigned and other-tutor students alone when a TUTOR acts (S16)', async () => {
     const { repo, db } = await build([ENROLLED]);
     await repo.setStudentsTutor({
       studentIds: [ENROLLED],
       tutorId: TUTOR,
       classId: CLASS_ID,
-      onlyUnassigned: true,
+      onlyManagedBy: true,
     });
     expect(db.user.updateMany).toHaveBeenCalledWith({
       where: {
         id: { in: [ENROLLED] },
         role: 'STUDENT',
-        OR: [{ tutorId: null }, { tutorId: TUTOR }],
+        tutorId: TUTOR,
       },
       data: { tutorId: TUTOR },
     });
@@ -60,7 +60,7 @@ describe('TutorLinkRepository.setStudentsTutor', () => {
         studentIds: [NOT_ENROLLED],
         tutorId: TUTOR,
         classId: CLASS_ID,
-        onlyUnassigned: true,
+        onlyManagedBy: true,
       }),
     ).resolves.toBe(0);
     expect(db.user.updateMany).not.toHaveBeenCalled();

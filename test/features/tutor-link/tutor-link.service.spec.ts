@@ -38,7 +38,7 @@ describe('TutorLinkService', () => {
         studentIds: [STUDENT],
         tutorId: TUTOR,
         classId: CLASS_ID,
-        onlyUnassigned: true,
+        onlyManagedBy: true,
       });
     });
 
@@ -61,7 +61,7 @@ describe('TutorLinkService', () => {
         studentIds: [STUDENT],
         tutorId: TUTOR,
         classId: CLASS_ID,
-        onlyUnassigned: false,
+        onlyManagedBy: false,
       });
     });
 

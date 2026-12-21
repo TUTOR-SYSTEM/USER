@@ -127,6 +127,10 @@ describe('StudentService', () => {
       ],
     }).compile();
     service = moduleRef.get(StudentService);
+    // S5 budget is covered in student.parent-email-limit.spec.ts; here every call is allowed.
+    jest
+      .spyOn(service as never, 'assertParentEmailCheckAllowed')
+      .mockResolvedValue(undefined as never);
   };
 
   describe('setPassword', () => {
