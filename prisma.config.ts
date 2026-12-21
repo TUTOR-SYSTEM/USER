@@ -9,12 +9,15 @@ const {
   POSTGRES_PASSWORD,
 } = process.env;
 
-if (!POSTGRES_PASSWORD) {
+// B4: `prisma generate` (run by postinstall) never connects, so it must not need the password.
+// Only commands that talk to the database require POSTGRES_PASSWORD.
+const isGenerate = process.argv.includes('generate');
+if (!POSTGRES_PASSWORD && !isGenerate) {
   throw new Error('POSTGRES_PASSWORD is required');
 }
 
 const url = `postgresql://${encodeURIComponent(POSTGRES_USER)}:${encodeURIComponent(
-  POSTGRES_PASSWORD,
+  POSTGRES_PASSWORD ?? '',
 )}@${POSTGRES_HOST}:${POSTGRES_PORT}/${encodeURIComponent(POSTGRES_DB)}`;
 
 export default defineConfig({

@@ -20,19 +20,20 @@ export class TutorLinkRepository {
   /**
    * Sets the managing tutor on the given students (STUDENT role only). Returns rows updated.
    * Only students enrolled in `classId` are touched, so a caller cannot pull in arbitrary student ids.
-   * With `onlyUnassigned` (a TUTOR acting), a student another tutor manages is left as it is: moving a
-   * student between tutors stays an ADMIN action.
+   * With `onlyManagedBy` (a TUTOR acting), only students already managed by that tutor are touched:
+   * a tutor never claims an unassigned student (S16) nor moves one from another tutor. Assigning a
+   * first tutor, or moving a student between tutors, stays an ADMIN action.
    */
   async setStudentsTutor({
     studentIds,
     tutorId,
     classId,
-    onlyUnassigned,
+    onlyManagedBy,
   }: {
     studentIds: string[];
     tutorId: string;
     classId: string;
-    onlyUnassigned: boolean;
+    onlyManagedBy: boolean;
   }): Promise<number> {
     if (studentIds.length === 0) return 0;
     const enrolled = await this.db.$queryRaw<{ studentId: string }[]>`
@@ -46,7 +47,7 @@ export class TutorLinkRepository {
       where: {
         id: { in: enrolled.map((r) => r.studentId) },
         role: 'STUDENT',
-        ...(onlyUnassigned ? { OR: [{ tutorId: null }, { tutorId }] } : {}),
+        ...(onlyManagedBy ? { tutorId } : {}),
       },
       data: { tutorId },
     });

@@ -9,6 +9,7 @@ import type { RmqContext } from '@nestjs/microservices';
 import { Observable } from 'rxjs';
 import { ERROR_MESSAGES } from 'src/data/constants';
 import { verifyRpcBindSignature } from '@packages/helpers/rpc-actor-signature.helper';
+import { rpcSecretsFor } from '@packages/helpers/rpc-keys.helper';
 
 /**
  * A gateway-signed actor must arrive with the pattern and payload it was signed for. The actor
@@ -25,7 +26,10 @@ export class RpcActorBindingInterceptor implements NestInterceptor {
     const data = context.switchToRpc().getData<{ actorSig?: unknown } | undefined>();
     if (typeof data?.actorSig !== 'string') return next.handle();
     const pattern = context.switchToRpc().getContext<RmqContext>().getPattern();
-    if (!verifyRpcBindSignature(pattern, data, process.env.RPC_ACTOR_SECRET)) {
+    const verified = rpcSecretsFor('user').some((secret) =>
+      verifyRpcBindSignature(pattern, data, secret),
+    );
+    if (!verified) {
       throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
     }
     return next.handle();

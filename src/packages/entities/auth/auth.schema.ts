@@ -135,6 +135,14 @@ export const verifyEmailSchema = z.object({
     .uuid({ message: AUTH_MESSAGES.VERIFY_EMAIL_TOKEN_INVALID }),
 });
 
+/** Body of the one-time "set your password" link sent to a new parent (see parent-setup.helper.ts). */
+export const setupParentPasswordSchema = z.object({
+  token: z
+    .string({ message: AUTH_MESSAGES.VERIFY_EMAIL_TOKEN_REQUIRED })
+    .uuid({ message: AUTH_MESSAGES.VERIFY_EMAIL_TOKEN_INVALID }),
+  password: newPasswordSchema,
+});
+
 /** Profile the gateway forwards after a Google/Facebook callback (signature already verified). */
 const oauthProfileBase = {
   email: emailFieldSchema,

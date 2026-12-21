@@ -21,6 +21,7 @@ import { RpcActorBindingInterceptor } from './features/rabbitmq/rpc-actor-bindin
 import { RpcActorReplayInterceptor } from './features/rabbitmq/rpc-actor-replay.interceptor';
 import { RpcMustChangePasswordInterceptor } from './features/rabbitmq/rpc-must-change-password.interceptor';
 import { PrismaService } from './database/database.module';
+import { assertRpcKeys } from '@packages/helpers/rpc-keys.helper';
 
 /** Accepts comma-separated origins and the older JSON-ish `['a','b']` value. */
 function resolveCorsOrigins(raw: string): string[] {
@@ -34,22 +35,9 @@ function resolveCorsOrigins(raw: string): string[] {
 }
 
 async function bootstrap() {
-  // Without this secret every RPC actor is unverifiable and every user-acting call is refused.
-  if (!process.env.RPC_ACTOR_SECRET?.trim()) {
-    throw new Error('RPC_ACTOR_SECRET must be set (shared with gateway)');
-  }
-  if (process.env.RPC_ACTOR_SECRET.trim().length < 32) {
-    // A short secret makes the HMAC guessable: refuse to boot in production, warn elsewhere.
-    if (process.env.NODE_ENV === 'production') {
-      throw new Error(
-        'RPC_ACTOR_SECRET must be at least 32 characters (rotate it in both services)',
-      );
-    }
-    Logger.warn(
-      'RPC_ACTOR_SECRET is shorter than 32 characters: use a long random value',
-      'Bootstrap',
-    );
-  }
+  // Without a key every RPC actor is unverifiable and every user-acting call is refused. Each pair
+  // key must be at least 32 characters (F-27); a short key makes the HMAC guessable.
+  assertRpcKeys('user');
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     logger: ['error', 'warn', 'log', 'debug', 'verbose'],
   });

@@ -2,13 +2,20 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
   HttpStatus,
+  ServiceUnavailableException,
   Logger,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { ERROR_MESSAGES } from 'src/data/constants';
+
+/** S5: budget of parent-email lookups per actor per hour, and the Redis call timeout. */
+const PARENT_EMAIL_CHECKS_PER_HOUR = 60;
+const PARENT_EMAIL_CHECK_WINDOW_SECONDS = 3600;
+const REDIS_READ_TIMEOUT_MS = 2_000;
 import type { Prisma } from '../../generated/prisma/client';
 import type {
   CreateStudentDto,
@@ -24,6 +31,7 @@ import {
   generateRandomPassword,
   notifyRecipients,
   sendAccountCreatedMail,
+  sendParentLinkedMail,
   hashData,
   pickFreeUsername,
   revokeAllUserSessions,
@@ -31,6 +39,11 @@ import {
 } from '@packages/helpers';
 import { RmqProducer } from '../rabbitmq/rmq.producer';
 import { randomUUID } from 'node:crypto';
+import {
+  PARENT_SETUP_TTL_SECONDS,
+  parentSetupRedisKey,
+  type ParentSetupToken,
+} from '@packages/helpers/parent-setup.helper';
 
 /** Placeholder address given to accounts created without an email; never shown as a real email. */
 const PLACEHOLDER_EMAIL_SUFFIX = '@no-email.local';
@@ -226,7 +239,6 @@ export class StudentService {
     // can avoid the parent's. An existing PARENT is linked by `parentId` and left as-is.
     let parentId: string | null = null;
     let newParent: NewParentInput | null = null;
-    let newParentPassword: string | null = null;
     if (dto.parentId) {
       const existingParent = await this.repo.findParentForActor({
         id: dto.parentId,
@@ -235,14 +247,13 @@ export class StudentService {
       if (!existingParent) throw new NotFoundException(ERROR_MESSAGES.PARENT_NOT_FOUND);
       parentId = existingParent.id;
     } else if (dto.parentName) {
+      if (dto.parentEmail) await this.assertParentEmailCheckAllowed(actor);
       // A parent email that already belongs to this tutor's PARENT means a sibling: link that one.
       const sibling = await this.findLinkableParentByEmail(dto.parentEmail, tutorId, actor);
       if (sibling) {
         parentId = sibling.id;
       } else {
-        const built = await this.buildNewParent(dto, tutorId);
-        newParent = built.parent;
-        newParentPassword = built.password;
+        newParent = (await this.buildNewParent(dto, tutorId)).parent;
         parentId = newParent.id;
       }
     }
@@ -278,14 +289,13 @@ export class StudentService {
       ? await this.repo.createStudentWithNewParent(newParent, studentData)
       : await this.repo.createStudent(studentData);
 
-    // Credentials are mailed only after the rows are written (best-effort, never fails the create).
-    if (newParent && newParentPassword !== null) {
-      await sendAccountCreatedMail(this.rmqProducer, {
-        userId: newParent.id,
+    // Mails go out only after the rows are written (best-effort, never fails the create). A new
+    // parent gets no password by mail: they set one through "forgot password" (S5).
+    if (newParent) {
+      await this.sendParentSetupLink({
+        id: newParent.id,
         email: newParent.email,
-        username: newParent.username,
-        displayName: newParent.firstName,
-        password: newParentPassword,
+        firstName: newParent.firstName,
       });
     }
     await sendAccountCreatedMail(this.rmqProducer, {
@@ -332,8 +342,75 @@ export class StudentService {
     return new BadRequestException({
       statusCode: HttpStatus.BAD_REQUEST,
       message: ERROR_MESSAGES.VALIDATION_FAILED,
-      errors: [{ field: 'parentEmail', message: ERROR_MESSAGES.EMAIL_EXISTS, code: 'duplicate' }],
+      errors: [
+        {
+          field: 'parentEmail',
+          message: ERROR_MESSAGES.PARENT_EMAIL_UNAVAILABLE,
+          code: 'duplicate',
+        },
+      ],
     });
+  }
+
+  /**
+   * Issues a one-time "set your password" link for a new parent (7 days, Redis `parent-setup:`)
+   * and mails it. Best-effort: the rows are already written, so a failure only skips the mail.
+   */
+  private async sendParentSetupLink(parent: { id: string; email: string; firstName: string }) {
+    try {
+      const setupToken = randomUUID();
+      await this.rmqProducer.send('redis.set', {
+        key: parentSetupRedisKey(setupToken),
+        value: JSON.stringify({
+          userId: parent.id,
+          email: parent.email,
+        } satisfies ParentSetupToken),
+        ttlSeconds: PARENT_SETUP_TTL_SECONDS,
+      });
+      await sendParentLinkedMail(this.rmqProducer, {
+        userId: parent.id,
+        email: parent.email,
+        displayName: parent.firstName,
+        setupToken,
+      });
+    } catch (error) {
+      this.logger.warn('Parent setup link not issued', error);
+    }
+  }
+
+  /**
+   * S5: every parent-email lookup costs one unit of a per-actor hourly budget, so probing which
+   * emails already have accounts is rate limited. Fails closed when the counter is unavailable.
+   */
+  private async assertParentEmailCheckAllowed(actor: UserActor): Promise<void> {
+    let count: number;
+    try {
+      const reply = await this.rmqProducer.send<
+        { count: number } | undefined,
+        { key: string; windowSeconds: number }
+      >(
+        'redis.incr',
+        {
+          key: `student-create-rate:${actor.id}`,
+          windowSeconds: PARENT_EMAIL_CHECK_WINDOW_SECONDS,
+        },
+        REDIS_READ_TIMEOUT_MS,
+        0,
+      );
+      count = Number(reply?.count);
+    } catch (error) {
+      this.logger.warn('Parent email check counter unavailable', error);
+      throw new ServiceUnavailableException(ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE);
+    }
+    if (!Number.isFinite(count)) {
+      throw new ServiceUnavailableException(ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE);
+    }
+    if (count > PARENT_EMAIL_CHECKS_PER_HOUR) {
+      throw new HttpException(
+        ERROR_MESSAGES.TOO_MANY_PARENT_EMAIL_CHECKS,
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
   }
 
   /**
@@ -608,6 +685,7 @@ export class StudentService {
       dto.parentEmail !== undefined &&
       dto.parentEmail !== student.parent?.email;
     if (parentEmailChanged) {
+      await this.assertParentEmailCheckAllowed(actor);
       const holder = await this.repo.findUserByEmail({ email: dto.parentEmail! });
       if (holder && holder.id !== student.parentId) throw this.parentEmailTaken();
     }
@@ -706,12 +784,10 @@ export class StudentService {
 
     // Side effects only after the commit.
     if (newParent) {
-      await sendAccountCreatedMail(this.rmqProducer, {
-        userId: newParent.parent.id,
+      await this.sendParentSetupLink({
+        id: newParent.parent.id,
         email: newParent.parent.email,
-        username: newParent.parent.username,
-        displayName: newParent.parent.firstName,
-        password: newParent.password,
+        firstName: newParent.parent.firstName,
       });
       await notifyRecipients(this.rmqProducer, {
         senderId: actor.id,
@@ -719,7 +795,7 @@ export class StudentService {
         type: 'STUDENT',
         title: 'Tài khoản phụ huynh của bạn đã được tạo',
         content:
-          'Tài khoản phụ huynh đã được tạo và liên kết với học sinh. Vui lòng đăng nhập và đổi mật khẩu lần đầu.',
+          'Tài khoản phụ huynh đã được tạo và liên kết với học sinh. Để đăng nhập, dùng chức năng quên mật khẩu với email này.',
       });
     }
     // An email change must not leave the parent's old sessions alive.

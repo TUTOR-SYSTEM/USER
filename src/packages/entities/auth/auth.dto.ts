@@ -6,6 +6,7 @@ import {
   refreshTokenBodySchema,
   registerSchema,
   resetPasswordSchema,
+  setupParentPasswordSchema,
   verifyEmailSchema,
 } from './auth.schema';
 
@@ -47,5 +48,10 @@ export type ResetPasswordResponseDto = {
 };
 
 export type VerifyEmailResponseDto = {
+  ok: true;
+};
+
+export type SetupParentPasswordDto = z.infer<typeof setupParentPasswordSchema>;
+export type SetupParentPasswordResponseDto = {
   ok: true;
 };
