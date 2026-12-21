@@ -759,4 +759,56 @@ describe('AuthService', () => {
       expect(userService.linkGoogleIdService).not.toHaveBeenCalled();
     });
   });
+  describe('setupParentPasswordService (S5 follow-up)', () => {
+    const PARENT_ID = '7a2d3c5f-1e4b-4d8f-9c32-1b2c3d4e5f60';
+    const TOKEN = '2c3d4e5f-6071-4829-8a3b-4c5d6e7f8091';
+
+    it('sets the password, verifies the address and consumes the link once', async () => {
+      rmq.store.set(
+        `parent-setup:${TOKEN}`,
+        JSON.stringify({ userId: PARENT_ID, email: 'parent@example.test' }),
+      );
+      userService.getUserByField.mockResolvedValue([
+        user({ id: PARENT_ID, email: 'parent@example.test', role: 'PARENT' }),
+      ]);
+
+      await expect(
+        service.setupParentPasswordService({ token: TOKEN, password: 'Parent-Pass-9' }),
+      ).resolves.toEqual({ ok: true });
+      expect(userService.updateUserPasswordService).toHaveBeenCalledWith({
+        id: PARENT_ID,
+        password: 'Parent-Pass-9',
+      });
+      expect(userService.setEmailVerifiedService).toHaveBeenCalledWith({
+        id: PARENT_ID,
+        emailVerified: true,
+      });
+      expect(rmq.store.has(`parent-setup:${TOKEN}`)).toBe(false);
+
+      await expect(
+        service.setupParentPasswordService({ token: TOKEN, password: 'Parent-Pass-9' }),
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_PARENT_SETUP_TOKEN });
+    });
+
+    it('refuses an unknown token without touching the account', async () => {
+      await expect(
+        service.setupParentPasswordService({ token: TOKEN, password: 'Parent-Pass-9' }),
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_PARENT_SETUP_TOKEN });
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+    });
+
+    it('refuses the link when the account is not a PARENT or the address changed', async () => {
+      rmq.store.set(
+        `parent-setup:${TOKEN}`,
+        JSON.stringify({ userId: PARENT_ID, email: 'parent@example.test' }),
+      );
+      userService.getUserByField.mockResolvedValue([
+        user({ id: PARENT_ID, email: 'other@example.test', role: 'PARENT' }),
+      ]);
+      await expect(
+        service.setupParentPasswordService({ token: TOKEN, password: 'Parent-Pass-9' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+    });
+  });
 });

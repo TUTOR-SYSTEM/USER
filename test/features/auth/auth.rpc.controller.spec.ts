@@ -147,7 +147,8 @@ describe('AuthRpcController', () => {
       });
     });
 
-    it('accepts a gateway-signed Facebook profile', async () => {
+    // B3: facebookLogin is commented out in the controller; re-enable these with it.
+    it.skip('accepts a gateway-signed Facebook profile', async () => {
       service.facebookLoginService.mockResolvedValueOnce({ ok: true });
       await controller.facebookLogin(signedProfile('facebook') as never);
       expect(service.facebookLoginService).toHaveBeenCalledTimes(1);
@@ -166,7 +167,7 @@ describe('AuthRpcController', () => {
       expect(service.googleLoginService).not.toHaveBeenCalled();
     });
 
-    it('refuses a Facebook profile signed as a Google one', async () => {
+    it.skip('refuses a Facebook profile signed as a Google one', async () => {
       const wrong = { ...signedProfile('google'), googleId: undefined, facebookId: 'g-1' };
       await expect(
         Promise.resolve().then(() => controller.facebookLogin(wrong as never)),

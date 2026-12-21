@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common';
 import {
   sendAccountCreatedMail,
+  sendParentLinkedMail,
   type AccountMailClient,
 } from '../../../src/packages/helpers/account-mail.helper';
 
@@ -57,5 +58,34 @@ describe('sendAccountCreatedMail', () => {
     expect(logged).toContain('TimeoutError');
     expect(logged).toContain(input.userId);
     expect(logged).not.toContain('Secret-Pass-999');
+  });
+});
+
+describe('sendParentLinkedMail (S5)', () => {
+  afterEach(() => jest.restoreAllMocks());
+
+  it('sends email.sendParentLinked with no password field', async () => {
+    const send = jest.fn().mockResolvedValue({ id: 'm2' });
+    await sendParentLinkedMail({ send } as unknown as AccountMailClient, {
+      userId: input.userId,
+      email: input.email,
+      displayName: input.displayName,
+    });
+    expect(send).toHaveBeenCalledWith('email.sendParentLinked', {
+      to: 'lan@tutor.dev',
+      email: 'lan@tutor.dev',
+      displayName: 'Lan',
+    });
+    expect(send.mock.calls[0][1]).not.toHaveProperty('password');
+  });
+
+  it('skips placeholder addresses', async () => {
+    const send = jest.fn();
+    await sendParentLinkedMail({ send } as unknown as AccountMailClient, {
+      userId: input.userId,
+      email: 'lan.nguyen@no-email.local',
+      displayName: 'Lan',
+    });
+    expect(send).not.toHaveBeenCalled();
   });
 });

@@ -26,6 +26,10 @@ export const SENSITIVE_KEY_PREFIXES: readonly string[] = [
   'reset-password-email-window:',
   'verify-email-resend-rate:',
   'rpc-actor-replay:',
+  // S5: per-actor parent-email lookup budget (see student.service); must be signed like the others.
+  'student-create-rate:',
+  // One-time parent "set your password" links (S5 follow-up): a grant to set a password.
+  'parent-setup:',
   // rpcSig / identity-seal replay markers written by third itself.
   'rpc-replay:',
 ];

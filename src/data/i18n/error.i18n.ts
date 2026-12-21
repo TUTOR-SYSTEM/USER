@@ -7,6 +7,15 @@ import type { TranslationDict } from './translate';
 export const ERROR_TRANSLATIONS = {
   // Auth
   EMAIL_EXISTS: { vi: 'Email đã tồn tại', en: 'Email already exists' },
+  // S5: one generic answer for every parent-email conflict, so it does not reveal which emails have accounts
+  PARENT_EMAIL_UNAVAILABLE: {
+    vi: 'Không thể dùng email này cho phụ huynh',
+    en: 'This email cannot be used for the parent',
+  },
+  TOO_MANY_PARENT_EMAIL_CHECKS: {
+    vi: 'Quá nhiều lần nhập email phụ huynh, vui lòng thử lại sau',
+    en: 'Too many parent email checks, try again later',
+  },
   USERNAME_EXISTS: { vi: 'Tên đăng nhập đã tồn tại', en: 'Username already exists' },
   USER_NOT_FOUND: { vi: 'Không tìm thấy người dùng', en: 'User not found' },
   FORBIDDEN_USER_ACTION: {
@@ -80,6 +89,10 @@ export const ERROR_TRANSLATIONS = {
   RESET_OTP_TOO_MANY_ATTEMPTS: {
     vi: 'Nhập sai mã quá nhiều lần. Vui lòng yêu cầu mã mới',
     en: 'Too many incorrect attempts. Please request a new code',
+  },
+  INVALID_PARENT_SETUP_TOKEN: {
+    vi: 'Liên kết đặt mật khẩu không hợp lệ hoặc đã hết hạn',
+    en: 'Invalid or expired password setup link',
   },
   INVALID_VERIFY_EMAIL_TOKEN: {
     vi: 'Mã xác minh email không hợp lệ hoặc đã hết hạn',

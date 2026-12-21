@@ -21,7 +21,7 @@ describe('RmqProducer rpcSig signing (report F-01, F-07)', () => {
   let producer: RmqProducer;
 
   beforeEach(() => {
-    process.env.RPC_ACTOR_SECRET = SECRET;
+    process.env.RPC_KEY_THIRD_USER = SECRET;
     user = makeClient();
     tutor = makeClient();
     third = makeClient();
@@ -29,6 +29,7 @@ describe('RmqProducer rpcSig signing (report F-01, F-07)', () => {
   });
 
   afterEach(() => {
+    delete process.env.RPC_KEY_THIRD_USER;
     delete process.env.RPC_ACTOR_SECRET;
   });
 
@@ -120,9 +121,10 @@ describe('RmqProducer rpcSig signing (report F-01, F-07)', () => {
     expect(second.rpcSigTs).toBeGreaterThan(first.rpcSigTs as number);
   });
 
-  it('refuses to send a sensitive message without RPC_ACTOR_SECRET', async () => {
+  it('refuses to send a sensitive message without a key for third', async () => {
+    delete process.env.RPC_KEY_THIRD_USER;
     delete process.env.RPC_ACTOR_SECRET;
-    await expect(producer.send('email.test', {})).rejects.toThrow('RPC_ACTOR_SECRET must be set');
+    await expect(producer.send('email.test', {})).rejects.toThrow('RPC_KEY_THIRD_USER must be set');
     expect(third.send).not.toHaveBeenCalled();
   });
 });

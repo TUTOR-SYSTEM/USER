@@ -19,6 +19,7 @@ import {
 import { requiresRpcSignature } from '@packages/helpers/redis-keys.policy';
 import { sealRpcIdentity } from '@packages/helpers/rpc-identity.helper';
 import { signRpcMessage } from '@packages/helpers/rpc-signature.helper';
+import { rpcSecretFor, type RpcService } from '@packages/helpers/rpc-keys.helper';
 import {
   resolveRmqTarget,
   RmqTarget,
@@ -68,10 +69,7 @@ export function nextSignatureTs(now: number = Date.now()): number {
  */
 function withRpcSignature<T>(message: T, pattern: string): T {
   if (!requiresRpcSignature(pattern, message)) return message;
-  const secret = process.env.RPC_ACTOR_SECRET?.trim();
-  if (!secret) {
-    throw new Error(`RPC_ACTOR_SECRET must be set to sign ${pattern}`);
-  }
+  const secret = rpcSecretFor('user', 'third');
   return signRpcMessage(message as object, pattern, secret, nextSignatureTs()) as unknown as T;
 }
 
@@ -81,11 +79,20 @@ function withRpcSignature<T>(message: T, pattern: string): T {
  */
 function withIdentitySeal<T>(message: T, pattern: string): T {
   if (!pattern.startsWith('notification.')) return message;
-  const secret = process.env.RPC_ACTOR_SECRET?.trim();
-  if (!secret) {
-    throw new Error(`RPC_ACTOR_SECRET must be set to forward a user identity for ${pattern}`);
-  }
-  return sealRpcIdentity(message, pattern, secret, nextSignatureTs());
+  return sealRpcIdentity(
+    message,
+    pattern,
+    rpcSecretFor('user', peerOf(pattern)),
+    nextSignatureTs(),
+  );
+}
+
+/** The service a pattern is routed to, named as in the per-pair RPC keys (rpc-keys.helper.ts). */
+function peerOf(pattern: string): RpcService {
+  const target = resolveRmqTarget(pattern);
+  if (target === TUTOR_SERVICE) return 'tutor';
+  if (target === THIRD_SERVICE) return 'third';
+  throw new Error(`no RPC key between user and ${target} (pattern ${pattern})`);
 }
 
 interface RpcErrorPayload {
@@ -185,7 +192,7 @@ export class RmqProducer implements OnModuleDestroy {
   ): Promise<TResponse> {
     const client = this.clients[resolveRmqTarget(pattern)];
     const seal = () => withRpcSignature(withIdentitySeal(message, pattern), pattern);
-    // First seal outside the loop, so a missing RPC_ACTOR_SECRET fails at once instead of retrying.
+    // First seal outside the loop, so a missing RPC key fails at once instead of retrying.
     const { record: firstRecord, headers } = withTraceHeaders(seal());
     const correlationId = headers[CORRELATION_ID_HEADER];
     const traceId = headers[TRACE_ID_HEADER];

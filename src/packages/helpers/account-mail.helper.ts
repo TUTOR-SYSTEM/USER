@@ -45,6 +45,36 @@ export interface AccountCreatedMailInput {
   password: string;
 }
 
+export interface ParentLinkedMailInput {
+  userId: string;
+  email: string;
+  displayName: string;
+  /** jti of the one-time "set your password" link (parent-setup.helper.ts). */
+  setupToken: string;
+}
+
+/**
+ * Tells the owner of `email` that a parent account was created for them (S5) and gives a one-time
+ * link to choose their own password. No password is sent. Best-effort, like the other account mails.
+ */
+export async function sendParentLinkedMail(
+  client: AccountMailClient,
+  input: ParentLinkedMailInput,
+): Promise<void> {
+  if (!input.email || input.email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)) return;
+  try {
+    await client.send<unknown, Record<string, string>>('email.sendParentLinked', {
+      to: input.email,
+      email: input.email,
+      displayName: input.displayName,
+      setupToken: input.setupToken,
+    });
+  } catch (error: unknown) {
+    const name = error instanceof Error ? error.name : 'UnknownError';
+    logger.warn(`Failed to send parent-linked email to user ${input.userId} (${name})`);
+  }
+}
+
 /** Placeholder address given to accounts created without an email. Nothing is mailed to it. */
 const PLACEHOLDER_EMAIL_SUFFIX = '@no-email.local';
 
