@@ -29,6 +29,11 @@ import {
   type LoginDto,
   type LoginResponseDto,
   type RefreshTokenBodyDto,
+  resendVerifyEmailSchema,
+  type ResendVerifyEmailDto,
+  verifyResetOtpSchema,
+  type VerifyResetOtpDto,
+  type VerifyResetOtpResponseDto,
   resetPasswordSchema,
   type ResetPasswordDto,
   ResetPasswordResponseDto,
@@ -232,9 +237,13 @@ export class AuthController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['email'],
       properties: {
         email: { type: 'string', format: 'email', example: 'user@example.com' },
+        key: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Key from a previous call; resends the code without the email',
+        },
       },
     },
   })
@@ -253,10 +262,43 @@ export class AuthController {
   @Public()
   @ApiResponse({ statusCode: StatusCodes.OK, message: 'Request received' })
   resendVerifyEmail(
-    @Body(new ZodValidationPipe<ForgotPasswordDto>(forgotPasswordSchema))
-    dto: ForgotPasswordDto,
+    @Body(new ZodValidationPipe<ResendVerifyEmailDto>(resendVerifyEmailSchema))
+    dto: ResendVerifyEmailDto,
   ) {
     return this.authService.resendVerifyEmailService(dto);
+  }
+
+  @Public()
+  @Post('verifyResetOtp')
+  @HttpCode(StatusCodes.OK)
+  @ApiOperation({
+    summary: 'Verify reset code',
+    description:
+      'Check the 6-digit reset code before asking for a new password. The code is not used up.',
+  })
+  @ApiBody({
+    schema: {
+      type: 'object',
+      required: ['key', 'otp'],
+      properties: {
+        key: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Key returned by forgot-password',
+        },
+        otp: { type: 'string', pattern: '^\\d{6}$', example: '482931' },
+      },
+    },
+  })
+  @SwaggerResponse({ status: 200, description: 'Code is correct' })
+  @SwaggerResponse({ status: 400, description: 'Code invalid or expired' })
+  @SwaggerResponse({ status: 429, description: 'Too many attempts' })
+  @ApiResponse({ statusCode: StatusCodes.OK, message: 'Reset code verified' })
+  verifyResetOtp(
+    @Body(new ZodValidationPipe<VerifyResetOtpDto>(verifyResetOtpSchema))
+    dto: VerifyResetOtpDto,
+  ): Promise<VerifyResetOtpResponseDto> {
+    return this.authService.verifyResetOtpService(dto);
   }
 
   @Public()
@@ -270,9 +312,13 @@ export class AuthController {
   @ApiBody({
     schema: {
       type: 'object',
-      required: ['email', 'otp', 'password', 'confirmPassword'],
+      required: ['key', 'otp', 'password', 'confirmPassword'],
       properties: {
-        email: { type: 'string', format: 'email', example: 'user@example.com' },
+        key: {
+          type: 'string',
+          format: 'uuid',
+          description: 'Key returned by forgot-password',
+        },
         otp: {
           type: 'string',
           pattern: '^\\d{6}$',

@@ -21,7 +21,6 @@
       "@packages/database/*": ["./src/database/*"],
       "src/*": ["./src/*"]
     },
-    "skipLibCheck": true,
     "strictNullChecks": true,
     "forceConsistentCasingInFileNames": true,
     "noImplicitAny": false,

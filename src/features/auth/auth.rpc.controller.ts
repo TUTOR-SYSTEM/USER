@@ -25,9 +25,11 @@ import {
   logoutSchema,
   refreshTokenBodySchema,
   registerSchema,
+  resendVerifyEmailSchema,
   resetPasswordSchema,
   setupParentPasswordSchema,
   verifyEmailSchema,
+  verifyResetOtpSchema,
 } from '@packages/entities/auth';
 import type {
   ForgotPasswordDto,
@@ -38,8 +40,12 @@ import type {
   RefreshTokenBodyDto,
   RegisterDto,
   RegisterResponseDto,
+  ResendVerifyEmailDto,
+  ResendVerifyEmailResponseDto,
   ResetPasswordDto,
   ResetPasswordResponseDto,
+  VerifyResetOtpDto,
+  VerifyResetOtpResponseDto,
   SetupParentPasswordDto,
   SetupParentPasswordResponseDto,
   VerifyEmailDto,
@@ -111,9 +117,9 @@ export class AuthRpcController {
   }
 
   @MessagePattern('auth.resendVerifyEmail')
-  resendVerifyEmail(@Payload() dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
+  resendVerifyEmail(@Payload() dto: ResendVerifyEmailDto): Promise<ResendVerifyEmailResponseDto> {
     return this.authService.resendVerifyEmailService(
-      parseRpcPayload<ForgotPasswordDto>(forgotPasswordSchema, dto),
+      parseRpcPayload<ResendVerifyEmailDto>(resendVerifyEmailSchema, dto),
     );
   }
 
@@ -121,6 +127,13 @@ export class AuthRpcController {
   forgotPassword(@Payload() dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
     return this.authService.forgotPasswordService(
       parseRpcPayload<ForgotPasswordDto>(forgotPasswordSchema, dto),
+    );
+  }
+
+  @MessagePattern('auth.verifyResetOtp')
+  verifyResetOtp(@Payload() dto: VerifyResetOtpDto): Promise<VerifyResetOtpResponseDto> {
+    return this.authService.verifyResetOtpService(
+      parseRpcPayload<VerifyResetOtpDto>(verifyResetOtpSchema, dto),
     );
   }
 

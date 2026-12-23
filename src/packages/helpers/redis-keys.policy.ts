@@ -106,6 +106,8 @@ export function redisKeysOf(pattern: string, data: unknown): unknown[] {
 export function requiresRpcSignature(pattern: string, data: unknown): boolean {
   if (pattern.startsWith('email.')) return true;
   if (!pattern.startsWith('redis.')) return false;
+  // Counts and writes several keys at once: always signed, whatever the keys are.
+  if (pattern === 'redis.incrSet') return true;
   const sensitive = redisKeysOf(pattern, data).filter(isSensitiveRedisKey);
   if (sensitive.length === 0) return false;
   if (READ_PATTERNS.has(pattern) && sensitive.every(isUnsignedReadableKey)) return false;

@@ -51,6 +51,16 @@ function fakeRmq(ttlSeconds = 900) {
         store.delete(payload.key as string);
         return value;
       }
+      case 'redis.incrSet': {
+        const { counter, entries } = payload as unknown as {
+          counter: { key: string; max: number };
+          entries: { key: string; value: string }[];
+        };
+        const count = Number(store.get(counter.key) ?? 0) + 1;
+        store.set(counter.key, String(count));
+        if (count <= counter.max) entries.forEach((e) => store.set(e.key, e.value));
+        return { count };
+      }
       case 'redis.incr': {
         const count = Number(store.get(payload.key as string) ?? 0) + 1;
         store.set(payload.key as string, String(count));
@@ -108,16 +118,19 @@ describe('AuthService atomic reset and per-account lockout', () => {
 
   describe('reset password (one-time 6-digit code)', () => {
     /** Requests a code the way the endpoint does, then reads it from the mail payload. */
-    const issueCode = async (service: AuthService) => {
-      await service.forgotPasswordService({ email: EMAIL });
+    let key = '';
+    const issueCode = async (service: AuthService, target: object = { email: EMAIL }) => {
+      ({ key } = await service.forgotPasswordService(target));
       await new Promise((resolve) => setImmediate(resolve));
-      const mail = rmq.send.mock.calls.find(([p]) => p === 'email.sendPasswordResetOtp');
+      const mail = rmq.send.mock.calls
+        .filter(([p]) => p === 'email.sendPasswordResetOtp')
+        .pop();
       return (mail?.[1] as { otp: string }).otp;
     };
     const wrongCode = (otp: string) => (otp === '000000' ? '111111' : '000000');
     const reset = (service: AuthService, otp: string) =>
       service.resetPasswordService({
-        email: EMAIL,
+        key,
         otp,
         password: 'Abcdef1!',
         confirmPassword: 'Abcdef1!',
@@ -132,11 +145,11 @@ describe('AuthService atomic reset and per-account lockout', () => {
 
       expect(rmq.send).toHaveBeenCalledWith(
         'redis.getdel',
-        { key: `reset-password-otp:${USER_ID}` },
+        { key: `reset-password-otp:${key}` },
         expect.any(Number),
         0,
       );
-      expect(rmq.store.has(`reset-password-otp:${USER_ID}`)).toBe(false);
+      expect(rmq.store.has(`reset-password-otp:${key}`)).toBe(false);
       expect(userService.updateUserPasswordService).toHaveBeenCalledTimes(1);
     });
 
@@ -178,7 +191,7 @@ describe('AuthService atomic reset and per-account lockout', () => {
     it('invalidates the previous code when a new one is requested', async () => {
       const service = build();
       const first = await issueCode(service);
-      const second = await issueCode(service);
+      const second = await issueCode(service, { key });
       if (first === second) return; // 1-in-a-million collision: nothing to assert.
 
       await expect(reset(service, first)).rejects.toBeInstanceOf(BadRequestException);

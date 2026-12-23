@@ -28,6 +28,8 @@ services:
       RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
       PORT: '4001'
       NODE_ENV: production
+      # Swagger UI at /api-docs in production; SWAGGER_ENABLED=false in the shell/.env turns it off.
+      SWAGGER_ENABLED: ${SWAGGER_ENABLED:-true}
       # Session check (JWT -> third redis): fail closed unless explicitly opened.
       SESSION_CHECK_FAIL_OPEN: ${SESSION_CHECK_FAIL_OPEN:-false}
       # Refresh cookie: secure is already on in production; set COOKIE_SECURE=true when behind TLS elsewhere.

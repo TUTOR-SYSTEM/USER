@@ -8,7 +8,6 @@ import {
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import { ERROR_MESSAGES } from 'src/data/constants';
-import { createHash } from 'node:crypto';
 import { hashData, hashRefreshToken } from '@packages/helpers';
 import { AuthService } from 'src/features/auth/auth.service';
 import type { UserService } from 'src/features/user/user.service';
@@ -60,6 +59,16 @@ function fakeRmq() {
       }
       case 'redis.exists':
         return store.has(payload.key as string);
+      case 'redis.incrSet': {
+        const { counter, entries } = payload as unknown as {
+          counter: { key: string; max: number };
+          entries: { key: string; value: string }[];
+        };
+        const count = Number(store.get(counter.key) ?? 0) + 1;
+        store.set(counter.key, String(count));
+        if (count <= counter.max) entries.forEach((e) => store.set(e.key, e.value));
+        return { count };
+      }
       case 'redis.incr': {
         const count = Number(store.get(payload.key as string) ?? 0) + 1;
         store.set(payload.key as string, String(count));
@@ -256,10 +265,36 @@ describe('AuthService', () => {
       );
     });
 
-    it('treats a replayed (already rotated) token as reuse and revokes that session', async () => {
+    const rotatedKeys = () => [...rmq.store.keys()].filter((k) => k.includes(':rotated:'));
+
+    it('sends the same replacement again when the response of a refresh was lost', async () => {
+      const first = await login();
+      userService.getUserByField.mockResolvedValue([user()]);
+      const second = await service.refreshTokens({ refreshToken: first.refreshToken });
+
+      const again = await service.refreshTokens({ refreshToken: first.refreshToken });
+
+      expect(again.refreshToken).toBe(second.refreshToken);
+      expect(sessionKeys()).toHaveLength(1);
+      // The replacement still rotates normally afterwards.
+      await expect(
+        service.refreshTokens({ refreshToken: again.refreshToken }),
+      ).resolves.toMatchObject({ accessToken: expect.any(String) });
+      expect(rmq.send).toHaveBeenCalledWith(
+        'redis.set',
+        expect.objectContaining({
+          key: expect.stringContaining(':rotated:'),
+          ttlSeconds: 30,
+          value: expect.not.stringContaining(second.refreshToken),
+        }),
+      );
+    });
+
+    it('treats a replay after the grace period as reuse and revokes that session', async () => {
       const first = await login();
       userService.getUserByField.mockResolvedValue([user()]);
       await service.refreshTokens({ refreshToken: first.refreshToken });
+      rotatedKeys().forEach((k) => rmq.store.delete(k)); // the 30 s TTL ran out
 
       await expect(
         service.refreshTokens({ refreshToken: first.refreshToken }),
@@ -267,6 +302,38 @@ describe('AuthService', () => {
         message: ERROR_MESSAGES.INVALID_OR_EXPIRED_REFRESH_TOKEN,
       });
       expect(sessionKeys()).toHaveLength(0);
+    });
+
+    it('does not resend tokens within the grace period once the session was logged out', async () => {
+      const first = await login();
+      userService.getUserByField.mockResolvedValue([user()]);
+      await service.refreshTokens({ refreshToken: first.refreshToken });
+      const sid = (jwt.decode(first.refreshToken) as Record<string, string>).sid;
+      await service.logoutService({ userId: USER_ID, sid });
+
+      await expect(
+        service.refreshTokens({ refreshToken: first.refreshToken }),
+      ).rejects.toBeInstanceOf(UnauthorizedException);
+      expect(sessionKeys()).toHaveLength(0);
+    });
+
+    it('keeps the old token usable when the rotation fails after it was recorded', async () => {
+      const first = await login();
+      userService.getUserByField.mockResolvedValue([user()]);
+      const original = rmq.send.getMockImplementation()!;
+      rmq.send.mockImplementation(async (pattern: string, payload: Record<string, unknown>) => {
+        if (String(payload.key).startsWith('revoked-all:')) throw new Error('timeout');
+        return original(pattern, payload);
+      });
+      await expect(
+        service.refreshTokens({ refreshToken: first.refreshToken }),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+      expect(rotatedKeys()).toHaveLength(0);
+
+      rmq.send.mockImplementation(original);
+      const next = await service.refreshTokens({ refreshToken: first.refreshToken });
+      const sid = (jwt.decode(first.refreshToken) as Record<string, string>).sid;
+      expect(rmq.store.get(`refresh:${USER_ID}:${sid}`)).toBe(hashRefreshToken(next.refreshToken));
     });
 
     it('refuses a token after logout', async () => {
@@ -297,16 +364,18 @@ describe('AuthService', () => {
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
     });
 
-    it('lets only one of two concurrent refreshes with the same token succeed', async () => {
+    it('gives two concurrent refreshes with the same token the same new refresh token', async () => {
       const first = await login();
       userService.getUserByField.mockResolvedValue([user()]);
 
-      const results = await Promise.allSettled([
+      const [a, b] = await Promise.all([
         service.refreshTokens({ refreshToken: first.refreshToken }),
         service.refreshTokens({ refreshToken: first.refreshToken }),
       ]);
 
-      expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+      expect(a.refreshToken).toBe(b.refreshToken);
+      const sid = (jwt.decode(a.refreshToken) as Record<string, string>).sid;
+      expect(rmq.store.get(`refresh:${USER_ID}:${sid}`)).toBe(hashRefreshToken(a.refreshToken));
     });
 
     it('a revoke that lands while a refresh is in flight wins: the new session is not kept', async () => {
@@ -494,13 +563,31 @@ describe('AuthService', () => {
     it('answers the same way for a known and an unknown email', async () => {
       await expect(service.forgotPasswordService({ email: 'nobody@b.test' })).resolves.toEqual({
         ok: true,
+        key: expect.any(String),
       });
       userService.getUserByField.mockResolvedValue([user()]);
       await expect(
         service.forgotPasswordService({ email: 'student@example.test' }),
-      ).resolves.toEqual({
-        ok: true,
+      ).resolves.toEqual({ ok: true, key: expect.any(String) });
+    });
+
+    it('resends with the key instead of the email and keeps the same key', async () => {
+      userService.getUserByField.mockResolvedValue([user()]);
+      const { key } = await service.forgotPasswordService({ email: 'Student@Example.test' });
+      expect(rmq.store.get(`reset-password:request:${key}`)).toBe('student@example.test');
+
+      userService.getUserByField.mockClear();
+      await expect(service.forgotPasswordService({ key })).resolves.toEqual({ ok: true, key });
+      expect(userService.getUserByField).toHaveBeenCalledWith({
+        field: 'email',
+        value: 'student@example.test',
       });
+    });
+
+    it('rejects an unknown or expired key', async () => {
+      await expect(
+        service.forgotPasswordService({ key: '3f0c1b1e-0000-4000-8000-000000000000' }),
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_RESET_OTP });
     });
   });
 
@@ -509,23 +596,23 @@ describe('AuthService', () => {
     const mailsSent = () =>
       rmq.send.mock.calls.filter(([pattern]) => pattern === 'email.sendPasswordResetOtp').length;
 
-    it('sends at most 3 reset codes per address per window; over quota is a 429 for everyone', async () => {
+    it('sends at most 10 reset codes per address per window; over quota is a 429 for everyone', async () => {
       userService.getUserByField.mockResolvedValue([user()]);
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 10; i++) {
         await expect(
           service.forgotPasswordService({ email: 'Student@Example.test' }),
-        ).resolves.toEqual({ ok: true });
+        ).resolves.toEqual({ ok: true, key: expect.any(String) });
         await flush();
       }
       await expect(
         service.forgotPasswordService({ email: 'Student@Example.test' }),
       ).rejects.toMatchObject({ message: ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS });
       await flush();
-      expect(mailsSent()).toBe(3);
+      expect(mailsSent()).toBe(10);
     });
 
     it('counts unknown addresses too, so the quota reveals nothing', async () => {
-      for (let i = 0; i < 3; i++) {
+      for (let i = 0; i < 10; i++) {
         await service.forgotPasswordService({ email: 'nobody@b.test' });
       }
       await expect(service.forgotPasswordService({ email: 'nobody@b.test' })).rejects.toMatchObject(
@@ -535,14 +622,38 @@ describe('AuthService', () => {
       );
       expect(mailsSent()).toBe(0);
       const key = [...rmq.store.keys()].find((k) => k.startsWith('forgot-password-rate:'));
-      expect(rmq.store.get(key as string)).toBe('4');
+      expect(rmq.store.get(key as string)).toBe('11');
+    });
+
+    it('uses one Redis message and one mail, and keeps the last code when over quota', async () => {
+      userService.getUserByField.mockResolvedValue([user()]);
+      rmq.send.mockClear();
+      await service.forgotPasswordService({ email: 'student@example.test' });
+      await flush();
+      expect(rmq.send.mock.calls.map(([pattern]) => pattern)).toEqual([
+        'redis.incrSet',
+        'email.sendPasswordResetOtp',
+      ]);
+      // No retry: a retried count would use up the quota twice.
+      expect((rmq.send.mock.calls[0] as unknown[])[3]).toBe(0);
+
+      let key = '';
+      for (let i = 0; i < 9; i++) {
+        ({ key } = await service.forgotPasswordService({ email: 'student@example.test' }));
+      }
+      const lastCode = rmq.store.get(`reset-password-otp:${key}`);
+      expect(lastCode).toBeDefined();
+      await expect(
+        service.forgotPasswordService({ key }),
+      ).rejects.toMatchObject({ message: ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS });
+      expect(rmq.store.get(`reset-password-otp:${key}`)).toBe(lastCode);
     });
 
     it('fails closed with 503 and sends nothing when the counter is unavailable', async () => {
       userService.getUserByField.mockResolvedValue([user()]);
       const original = rmq.send.getMockImplementation()!;
       rmq.send.mockImplementation(async (pattern, payload) => {
-        if (pattern === 'redis.incr') throw new Error('redis down');
+        if (pattern === 'redis.incrSet') throw new Error('redis down');
         return original(pattern, payload);
       });
       await expect(
@@ -553,56 +664,144 @@ describe('AuthService', () => {
     });
   });
 
-  describe('reset password attempt cap', () => {
-    const OTP = '111111';
-    const putCode = (codeId: string) => {
-      const salt = 'salt-' + codeId;
-      rmq.store.set(
-        `reset-password-otp:${USER_ID}`,
-        JSON.stringify({
-          codeId,
-          salt,
-          hash: createHash('sha256').update(`${salt}:${OTP}`).digest('hex'),
-        }),
+  describe('resend verification email', () => {
+    const EMAIL = 'student@example.test';
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const mailsSent = () =>
+      rmq.send.mock.calls.filter(([pattern]) => pattern === 'email.sendVerifyEmail').length;
+
+    it('sends a new link to an active, unverified account', async () => {
+      userService.getUserByField.mockResolvedValue([user({ emailVerified: false })]);
+      await expect(service.resendVerifyEmailService({ email: EMAIL })).resolves.toEqual({
+        ok: true,
+      });
+      await flush();
+      expect(mailsSent()).toBe(1);
+      expect([...rmq.store.keys()].some((k) => k.startsWith('verify-email:'))).toBe(true);
+    });
+
+    it.each([
+      ['unknown', []],
+      ['already verified', [user()]],
+      ['deactivated', [user({ emailVerified: false, isActive: false })]],
+      ['placeholder', [user({ emailVerified: false, email: 'x@no-email.local' })]],
+    ])('gives the same answer but sends nothing for an account that is %s', async (_name, rows) => {
+      userService.getUserByField.mockResolvedValue(rows);
+      await expect(service.resendVerifyEmailService({ email: EMAIL })).resolves.toEqual({
+        ok: true,
+      });
+      await flush();
+      expect(mailsSent()).toBe(0);
+    });
+
+    it('answers without waiting for the mail, so timing does not reveal the account', async () => {
+      userService.getUserByField.mockResolvedValue([user({ emailVerified: false })]);
+      const original = rmq.send.getMockImplementation()!;
+      rmq.send.mockImplementation((pattern, payload) =>
+        pattern === 'email.sendVerifyEmail' ? new Promise(() => {}) : original(pattern, payload),
       );
+      await expect(service.resendVerifyEmailService({ email: EMAIL })).resolves.toEqual({
+        ok: true,
+      });
+    });
+
+    it('sends at most 10 mails per address per window, then answers 429', async () => {
+      userService.getUserByField.mockResolvedValue([user({ emailVerified: false })]);
+      for (let i = 0; i < 10; i++) await service.resendVerifyEmailService({ email: EMAIL });
+      await expect(service.resendVerifyEmailService({ email: EMAIL })).rejects.toMatchObject({
+        message: ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS,
+      });
+      await flush();
+      expect(mailsSent()).toBe(10);
+    });
+  });
+
+  describe('reset password attempt cap', () => {
+    const EMAIL = 'student@example.test';
+    const flush = () => new Promise((resolve) => setImmediate(resolve));
+    const wrong = (otp: string) => (otp === '000000' ? '111111' : '000000');
+    /** Requests a code like the endpoint does and reads it from the mail. */
+    const requestCode = async (target: { email: string } | { key: string } = { email: EMAIL }) => {
+      const { key } = await service.forgotPasswordService(target);
+      await flush();
+      const mail = rmq.send.mock.calls.filter(([p]) => p === 'email.sendPasswordResetOtp').pop();
+      return { key, otp: (mail?.[1] as { otp: string } | undefined)?.otp ?? '' };
     };
-    const reset = (otp: string) =>
+    const verify = (key: string, otp: string) => service.verifyResetOtpService({ key, otp });
+    const reset = (key: string, otp: string) =>
       service.resetPasswordService({
-        email: 'student@example.test',
+        key,
         otp,
         password: 'New-pass-1!',
         confirmPassword: 'New-pass-1!',
       });
+    const burn = async (key: string, otp: string) => {
+      for (let i = 0; i < 5; i++) {
+        await expect(verify(key, otp)).rejects.toMatchObject({
+          message: ERROR_MESSAGES.INVALID_RESET_OTP,
+        });
+      }
+    };
 
     beforeEach(() => userService.getUserByField.mockResolvedValue([user()]));
 
-    it('answers an unknown address with INVALID_RESET_OTP after the same Redis read as a real one', async () => {
-      userService.getUserByField.mockResolvedValue([]);
-      rmq.send.mockClear();
-      await expect(reset('000000')).rejects.toMatchObject({
-        message: ERROR_MESSAGES.INVALID_RESET_OTP,
+    it('accepts the right code without using it up, so the reset still works', async () => {
+      const { key, otp } = await requestCode();
+      await expect(verify(key, otp)).resolves.toEqual({ ok: true });
+      expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
+      await expect(reset(key, otp)).resolves.toEqual({ ok: true });
+      expect(rmq.emit).toHaveBeenCalledWith('redis.del', {
+        keys: [`reset-password:request:${key}`],
       });
-      expect(rmq.send.mock.calls.map(([pattern]) => pattern)).toContain('redis.get');
     });
 
-    it('stops guessing after 5 tries per address even when a fresh code is requested each time', async () => {
-      for (let i = 0; i < 5; i++) {
-        putCode(`code-${i}`); // what forgotPassword does: a new code with its own fresh counter
-        await expect(reset('000000')).rejects.toThrow(BadRequestException);
-      }
-      putCode('code-final');
-      await expect(reset(OTP)).rejects.toMatchObject({
+    it('shares the 5-try limit between checking and using a code', async () => {
+      const { key, otp } = await requestCode();
+      await burn(key, wrong(otp));
+      await expect(reset(key, otp)).rejects.toMatchObject({
         message: ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
       });
       expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
     });
 
-    it('accepts the right code within the cap and clears the window counter', async () => {
-      putCode('code-ok');
-      await expect(reset(OTP)).resolves.toEqual({ ok: true });
-      expect(userService.updateUserPasswordService).toHaveBeenCalledTimes(1);
+    it('accepts a new code right after the previous one was used up by wrong guesses', async () => {
+      const first = await requestCode();
+      await burn(first.key, wrong(first.otp));
+      const second = await requestCode({ key: first.key });
+      await expect(verify(second.key, second.otp)).resolves.toEqual({ ok: true });
+    });
+
+    it('does not let guesses on one request block another request for the same address', async () => {
+      const owner = await requestCode();
+      const attacker = await requestCode();
+      await burn(attacker.key, wrong(attacker.otp));
+      await expect(reset(owner.key, owner.otp)).resolves.toEqual({ ok: true });
+    });
+
+    it('gives an unknown address the same answers and the same limit', async () => {
+      userService.getUserByField.mockResolvedValue([]);
+      const { key } = await service.forgotPasswordService({ email: 'nobody@b.test' });
+      await burn(key, '000000');
+      await expect(verify(key, '000000')).rejects.toMatchObject({
+        message: ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
+      });
+    });
+
+    it('drops the codes of other pending requests once the password changed', async () => {
+      const a = await requestCode();
+      const b = await requestCode();
+      await reset(a.key, a.otp);
+      userService.getUserByField.mockResolvedValue([user({ password: 'new-hash' })]);
+      await expect(reset(b.key, b.otp)).rejects.toMatchObject({
+        message: ERROR_MESSAGES.INVALID_RESET_OTP,
+      });
+    });
+
+    it('clears the guess counter once the code is proven', async () => {
+      const { key, otp } = await requestCode();
+      await verify(key, otp);
       expect(rmq.emit).toHaveBeenCalledWith('redis.del', {
-        keys: [`reset-password-otp-window:${USER_ID}`],
+        keys: [expect.stringContaining(`reset-password-otp-attempts:${key}:`)],
       });
     });
   });
@@ -682,6 +881,20 @@ describe('AuthService', () => {
         expect.objectContaining({ role: 'TUTOR' }),
         expect.anything(),
       );
+    });
+
+    it('does not carry the temporary-password flag after Google replaced that password', async () => {
+      userService.getUserByField.mockResolvedValue([
+        user({ role: 'TUTOR', emailVerified: false, mustChangePassword: true }),
+      ]);
+      const out = await service.googleLoginService({
+        googleId: 'g-1',
+        email: 'student@example.test',
+        firstName: 'A',
+        lastName: 'B',
+      });
+      expect(jwt.decode(out.accessToken)).not.toHaveProperty('mustChangePassword');
+      expect(out.user.mustChangePassword).toBe(false);
     });
 
     it('replaces the squatter password of an unverified STUDENT before issuing tokens', async () => {

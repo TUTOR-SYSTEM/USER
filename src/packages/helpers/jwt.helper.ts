@@ -66,12 +66,24 @@ export async function signAccessToken(
   });
 }
 
+/**
+ * The parts of a refresh token that differ per issue. Signing the same payload with the same issue
+ * gives the same token again, so a token can be re-sent without ever being stored.
+ */
+export type RefreshTokenIssue = { jti: string; iat: number };
+
+export const newRefreshTokenIssue = (): RefreshTokenIssue => ({
+  jti: randomUUID(),
+  iat: Math.floor(Date.now() / 1000),
+});
+
 export async function signRefreshToken(
   jwtService: JwtSignContract,
   payload: Pick<JwtRefreshPayload, 'sub' | 'email' | 'sid'>,
   config: JwtTokensConfig,
+  issue: RefreshTokenIssue = newRefreshTokenIssue(),
 ): Promise<string> {
-  const body: JwtRefreshPayload = { ...payload, typ: 'refresh', jti: randomUUID() };
+  const body = { ...payload, typ: 'refresh', jti: issue.jti, iat: issue.iat };
   return jwtService.signAsync(body, {
     secret: config.refreshSecret,
     expiresIn: config.refreshExpiresIn,
