@@ -21,8 +21,12 @@ import type {
   RefreshTokenBodyDto,
   RegisterDto,
   RegisterResponseDto,
+  ResendVerifyEmailDto,
+  ResendVerifyEmailResponseDto,
   ResetPasswordDto,
   ResetPasswordResponseDto,
+  VerifyResetOtpDto,
+  VerifyResetOtpResponseDto,
   SetupParentPasswordDto,
   SetupParentPasswordResponseDto,
   VerifyEmailDto,
@@ -37,6 +41,9 @@ import {
   compareData,
   hashData,
   hashRefreshToken,
+  newRefreshTokenIssue,
+  REFRESH_ROTATION_GRACE_SECONDS,
+  rotatedRefreshRedisKey,
   refreshHashRedisKey,
   revokedAllRedisKey,
   revokedSessionRedisKey,
@@ -48,6 +55,7 @@ import {
   type JwtRefreshPayload,
   type JwtTokensConfig,
   type JwtUserRole,
+  type RefreshTokenIssue,
 } from '@packages/helpers';
 import { UserService } from '../user/user.service';
 import { getJwtTokensConfig } from '@packages/configs/jwt-sign.config';
@@ -60,31 +68,32 @@ import { RmqProducer } from '../rabbitmq/rmq.producer';
 const RESET_PASSWORD_OTP_TTL_SECONDS = 300;
 /** Wrong guesses allowed per issued code before it is burned and the user must request a new one. */
 const RESET_PASSWORD_OTP_MAX_ATTEMPTS = 5;
-const resetPasswordOtpRedisKey = (userId: string) => `reset-password-otp:${userId}`;
-const resetPasswordOtpAttemptsRedisKey = (userId: string, codeId: string) =>
-  `reset-password-otp-attempts:${userId}:${codeId}`;
 /**
- * Guesses allowed per account per hour across ALL codes. The per-code limit alone can be reset by
- * requesting a new code, so this one is what actually bounds brute force of the 6-digit code.
+ * The code and its guess counter belong to one reset request (`key`), never to the address: only
+ * whoever holds the key can use up the guesses, so knowing an email is not enough to block its owner.
+ * Brute force stays bounded by the codes sent per address per hour times the guesses per code.
  */
-const RESET_PASSWORD_OTP_MAX_ATTEMPTS_PER_WINDOW = 10;
+const resetPasswordOtpRedisKey = (key: string) => `reset-password-otp:${key}`;
+const resetPasswordOtpAttemptsRedisKey = (key: string, codeId: string) =>
+  `reset-password-otp-attempts:${key}:${codeId}`;
 const RESET_PASSWORD_WINDOW_SECONDS = 3600;
-const resetPasswordOtpWindowRedisKey = (userId: string) => `reset-password-otp-window:${userId}`;
+/**
+ * Opaque reset request (`key` -> email) so the UI can carry the key in the URL, not the address. It
+ * outlives the code so an expired code can be re-sent. `reset-password:` is a signed key family.
+ */
+const RESET_REQUEST_TTL_SECONDS = 3600;
+const resetRequestRedisKey = (key: string) => `reset-password:request:${key}`;
 /** Reset codes sent per address per hour. Counted for unknown addresses too, so it reveals nothing. */
-const FORGOT_PASSWORD_MAX_REQUESTS_PER_WINDOW = 3;
+const FORGOT_PASSWORD_MAX_REQUESTS_PER_WINDOW = 10;
 const forgotPasswordRateRedisKey = (email: string) =>
   `forgot-password-rate:${createHash('sha256').update(email).digest('hex')}`;
 
 /** Placeholder addresses (no real mailbox) never get reset or verification mail. */
 const PLACEHOLDER_EMAIL_SUFFIX = '@no-email.local';
 /** Verification mails re-sent per address per hour. */
-const VERIFY_EMAIL_RESEND_MAX_PER_WINDOW = 3;
+const VERIFY_EMAIL_RESEND_MAX_PER_WINDOW = 10;
 /** Hashed address for counter keys: the Redis key never holds the email in plain text. */
 const addressHash = (email: string) => createHash('sha256').update(email).digest('hex');
-const resetPasswordEmailAttemptsRedisKey = (email: string) =>
-  `reset-password-email-attempts:${addressHash(email)}`;
-const resetPasswordEmailWindowRedisKey = (email: string) =>
-  `reset-password-email-window:${addressHash(email)}`;
 const verifyEmailResendRedisKey = (email: string) =>
   `verify-email-resend-rate:${addressHash(email)}`;
 
@@ -115,6 +124,10 @@ const lockoutIdentifier = (account: string, clientIp?: string): string =>
 const loginFailureRedisKey = (identifier: string) =>
   `login-fail:${createHash('sha256').update(identifier).digest('hex')}`;
 
+/** Waits for a parallel refresh of the same token to record its replacement: 10 x 100 ms. */
+const ROTATION_WAIT_ATTEMPTS = 10;
+const ROTATION_WAIT_MS = 100;
+
 /** Redis round-trip budget for session/token reads: one short retry, then fail. */
 const REDIS_READ_TIMEOUT_MS = 2_000;
 const REDIS_READ_RETRIES = 1;
@@ -126,8 +139,17 @@ const positiveIntOr = (raw: string | undefined, fallback: number): number => {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
 };
 
-/** Stored behind a reset code. Only the salted hash is kept; `codeId` scopes the attempt counter. */
-type ResetPasswordOtpRecord = { codeId: string; salt: string; hash: string };
+/**
+ * Stored behind a reset code. Only the salted hash is kept; `codeId` scopes the attempt counter.
+ * `passwordTag` ties the code to the password it replaces, so codes of other pending requests stop
+ * working once the password has changed.
+ */
+type ResetPasswordOtpRecord = { codeId: string; salt: string; hash: string; passwordTag: string };
+
+const passwordTagOf = (user: Pick<User, 'password'> | undefined): string =>
+  createHash('sha256')
+    .update(user?.password ?? '')
+    .digest('hex');
 
 function hashResetOtp(salt: string, otp: string): string {
   return createHash('sha256').update(`${salt}:${otp}`).digest('hex');
@@ -140,9 +162,15 @@ function parseResetOtpRecord(raw: string | null): ResetPasswordOtpRecord | null 
     if (
       typeof value.codeId === 'string' &&
       typeof value.salt === 'string' &&
-      typeof value.hash === 'string'
+      typeof value.hash === 'string' &&
+      typeof value.passwordTag === 'string'
     ) {
-      return { codeId: value.codeId, salt: value.salt, hash: value.hash };
+      return {
+        codeId: value.codeId,
+        salt: value.salt,
+        hash: value.hash,
+        passwordTag: value.passwordTag,
+      };
     }
   } catch {
     // Corrupted record: treated as an expired code.
@@ -162,6 +190,19 @@ function parseVerifyEmailToken(raw: string | null): VerifyEmailToken | null {
     }
   } catch {
     // Not in the current format (or corrupted): treated as invalid below.
+  }
+  return null;
+}
+
+function parseRefreshTokenIssue(raw: string | null): RefreshTokenIssue | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<RefreshTokenIssue>;
+    if (typeof value.jti === 'string' && typeof value.iat === 'number') {
+      return { jti: value.jti, iat: value.iat };
+    }
+  } catch {
+    // Corrupted record: treated as not recently rotated.
   }
   return null;
 }
@@ -187,6 +228,24 @@ function parseRefreshTokenPayload(value: unknown): JwtRefreshPayload {
     typ: 'refresh',
     sid: record.sid,
     jti: typeof record.jti === 'string' ? record.jti : '',
+  };
+}
+
+/**
+ * A new 6-digit code and the record stored for it. The record carries its own `codeId`, so the
+ * attempt counter of an old code never affects a new one.
+ */
+function createResetOtp(user: User | undefined): { otp: string; record: ResetPasswordOtpRecord } {
+  const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
+  const salt = randomBytes(16).toString('hex');
+  return {
+    otp,
+    record: {
+      codeId: randomUUID(),
+      salt,
+      hash: hashResetOtp(salt, otp),
+      passwordTag: passwordTagOf(user),
+    },
   };
 }
 
@@ -333,7 +392,38 @@ export class AuthService {
    * Signs an access/refresh pair bound to `sid` and stores the session in Redis. Both keys are
    * awaited: a token must never be handed out for a session that did not get recorded.
    */
-  private async issueTokens(user: User, sid: string): Promise<LoginResponseDto> {
+  private async issueTokens(
+    user: User,
+    sid: string,
+    issue: RefreshTokenIssue = newRefreshTokenIssue(),
+  ): Promise<LoginResponseDto> {
+    const response = await this.signTokens(user, sid, issue);
+    const ttlSeconds = this.jwtTokensConfig.refreshExpiresIn;
+    try {
+      await this.rmqProducer.send('redis.set', {
+        key: sessionRedisKey(user.id, sid),
+        value: '1',
+        ttlSeconds,
+      });
+      await this.rmqProducer.send('redis.set', {
+        key: refreshHashRedisKey(user.id, sid),
+        value: hashRefreshToken(response.refreshToken),
+        ttlSeconds,
+      });
+    } catch (error) {
+      // Raw transport errors (which can carry the broker URL) never reach the client.
+      this.logger.warn('Failed to store the session', error);
+      throw new ServiceUnavailableException(ERROR_MESSAGES.SESSION_CHECK_UNAVAILABLE);
+    }
+    return response;
+  }
+
+  /** Signs the pair without recording anything. */
+  private async signTokens(
+    user: User,
+    sid: string,
+    issue: RefreshTokenIssue,
+  ): Promise<LoginResponseDto> {
     // JWT claim stays a string: accounts without an email (phone-only parents) carry ''.
     const payload = { sub: user.id, email: user.email ?? '', role: user.role as JwtUserRole };
     const [accessToken, refreshToken] = await Promise.all([
@@ -346,26 +436,9 @@ export class AuthService {
         this.jwtService,
         { sub: user.id, email: user.email ?? '', sid },
         this.jwtTokensConfig,
+        issue,
       ),
     ]);
-
-    const ttlSeconds = this.jwtTokensConfig.refreshExpiresIn;
-    try {
-      await this.rmqProducer.send('redis.set', {
-        key: sessionRedisKey(user.id, sid),
-        value: '1',
-        ttlSeconds,
-      });
-      await this.rmqProducer.send('redis.set', {
-        key: refreshHashRedisKey(user.id, sid),
-        value: hashRefreshToken(refreshToken),
-        ttlSeconds,
-      });
-    } catch (error) {
-      // Raw transport errors (which can carry the broker URL) never reach the client.
-      this.logger.warn('Failed to store the session', error);
-      throw new ServiceUnavailableException(ERROR_MESSAGES.SESSION_CHECK_UNAVAILABLE);
-    }
 
     return {
       accessToken,
@@ -481,7 +554,12 @@ export class AuthService {
         password: randomUUID(),
       });
       await this.userService.setEmailVerifiedService({ id: existing.id, emailVerified: true });
-      return this.linkProviderIds({ ...existing, emailVerified: true }, { googleId, facebookId });
+      // The password write above also cleared `mustChangePassword`: the token must not carry the old flag,
+      // or the user is asked for a current password nobody knows.
+      return this.linkProviderIds(
+        { ...existing, emailVerified: true, mustChangePassword: false },
+        { googleId, facebookId },
+      );
     }
 
     await this.userService.createUserService(
@@ -676,118 +754,100 @@ export class AuthService {
   async forgotPasswordService(
     forgotPasswordDto: ForgotPasswordDto,
   ): Promise<ForgotPasswordResponseDto> {
-    const email = normalizeEmail(forgotPasswordDto.email);
+    const email = await this.resolveResetEmail(forgotPasswordDto);
     const [user] = await this.userService.getUserByField({ field: 'email', value: email });
-    // Counted for every address, known or not: over quota is the same 429 either way.
-    await this.assertAddressSlot(
-      forgotPasswordRateRedisKey(email),
-      FORGOT_PASSWORD_MAX_REQUESTS_PER_WINDOW,
-    );
-    // Same response and timing whether or not the email exists: the mail goes out in the background.
+    // Issued for unknown addresses too, so having a key says nothing about the account.
+    const key = forgotPasswordDto.key ?? randomUUID();
     // A deactivated account or a placeholder address gets no code (no mailbox to deliver it to).
-    if (
+    const recipient =
       user &&
       user.isActive !== false &&
       user.email &&
       !user.email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)
-    ) {
-      this.sendPasswordResetOtp(user).catch((error: unknown) =>
-        this.logger.warn(`Failed to send reset code to user ${user.id}`, error),
-      );
+        ? { id: user.id, email: user.email, firstName: user.firstName }
+        : null;
+    // An address without a mailbox gets a code nobody is told, so guessing it gives the same answers
+    // (and the same limits) as a real one.
+    const code = createResetOtp(user);
+
+    // One message for every address, known or not: over quota is the same 429 either way, and then
+    // nothing is written, so the last code sent stays valid.
+    await this.countAndStoreReset(email, [
+      { key: resetRequestRedisKey(key), value: email, ttlSeconds: RESET_REQUEST_TTL_SECONDS },
+      {
+        // Replaces the previous code of this request, so only its latest email works.
+        key: resetPasswordOtpRedisKey(key),
+        value: JSON.stringify(code.record),
+        ttlSeconds: RESET_PASSWORD_OTP_TTL_SECONDS,
+      },
+    ]);
+
+    // In the background, so the response time does not reveal whether the email exists.
+    if (recipient) {
+      this.rmqProducer
+        .send('email.sendPasswordResetOtp', {
+          to: recipient.email,
+          otp: code.otp,
+          displayName: recipient.firstName,
+        })
+        .catch((error: unknown) =>
+          this.logger.warn(`Failed to send reset code to user ${recipient.id}`, error),
+        );
     }
 
-    return { ok: true };
+    return { ok: true, key };
   }
 
-  /** Counts one request in a window keyed by address (atomic INCR). Over the limit: 429. */
-  private async assertAddressSlot(key: string, max: number): Promise<void> {
-    const count = await this.countResetAttempt(key, RESET_PASSWORD_WINDOW_SECONDS);
-    if (count > max) {
-      throw new HttpException(ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
-    }
+  /** The address a reset is for: looked up from the request `key`, else the email in the body. */
+  private async resolveResetEmail(target: { key?: string; email?: string }): Promise<string> {
+    if (!target.key) return normalizeEmail(target.email ?? '');
+    const email = await this.redisGet(
+      resetRequestRedisKey(target.key),
+      ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE,
+    );
+    if (!email) throw new BadRequestException(ERROR_MESSAGES.INVALID_RESET_OTP);
+    return email;
   }
 
   /**
-   * Issues a new code, replacing any previous one (so only the latest email works). The stored
-   * record carries its own `codeId`, so the attempt counter of an old code never affects a new one.
+   * Counts one request for the address and stores the reset entries in a single atomic call. Over
+   * the limit: 429 and nothing stored. No retry: a retried call would count one request twice.
    */
-  private async sendPasswordResetOtp(user: {
-    id: string;
-    email: string | null;
-    firstName: string;
-  }) {
-    if (!user.email) return;
-    const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
-    const salt = randomBytes(16).toString('hex');
-    const record: ResetPasswordOtpRecord = {
-      codeId: randomUUID(),
-      salt,
-      hash: hashResetOtp(salt, otp),
-    };
-
-    await this.rmqProducer.send('redis.set', {
-      key: resetPasswordOtpRedisKey(user.id),
-      value: JSON.stringify(record),
-      ttlSeconds: RESET_PASSWORD_OTP_TTL_SECONDS,
-    });
-
-    await this.rmqProducer.send('email.sendPasswordResetOtp', {
-      to: user.email,
-      otp,
-      displayName: user.firstName,
-    });
+  private async countAndStoreReset(
+    email: string,
+    entries: { key: string; value: string; ttlSeconds: number }[],
+  ): Promise<void> {
+    let count: number;
+    try {
+      ({ count } = await this.rmqProducer.send<{ count: number }, unknown>(
+        'redis.incrSet',
+        {
+          counter: {
+            key: forgotPasswordRateRedisKey(email),
+            windowSeconds: RESET_PASSWORD_WINDOW_SECONDS,
+            max: FORGOT_PASSWORD_MAX_REQUESTS_PER_WINDOW,
+          },
+          entries,
+        },
+        REDIS_READ_TIMEOUT_MS,
+        0,
+      ));
+    } catch (error) {
+      this.logger.warn('Failed to store reset request', error);
+      throw new ServiceUnavailableException(ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE);
+    }
+    if (count > FORGOT_PASSWORD_MAX_REQUESTS_PER_WINDOW) {
+      throw new HttpException(ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
+    }
   }
 
   async resetPasswordService(
     resetPasswordDto: ResetPasswordDto,
   ): Promise<ResetPasswordResponseDto> {
-    const email = normalizeEmail(resetPasswordDto.email);
-    // Every guess is counted against the address first, known or not, so a registered and an unknown
-    // address get the same limit answers (no 429 for one of them only).
-    await this.assertResetGuessAllowed(email);
-
-    const [user] = await this.userService.getUserByField({ field: 'email', value: email });
-    // Unknown email, deactivated account and wrong code give the same answer, so the endpoint does
-    // not reveal accounts, and a deactivated account cannot reset its way back in.
-    if (!user || user.isActive === false) {
-      // Same Redis round-trip as a real account, so the response time does not reveal the account.
-      await this.redisGet(
-        resetPasswordOtpRedisKey(randomUUID()),
-        ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE,
-      );
-      throw new BadRequestException(ERROR_MESSAGES.INVALID_RESET_OTP);
-    }
-
-    const key = resetPasswordOtpRedisKey(user.id);
-    const raw = await this.redisGet(key, ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE);
-    const record = parseResetOtpRecord(raw);
-    if (!record || !raw) {
-      throw new BadRequestException(ERROR_MESSAGES.INVALID_RESET_OTP);
-    }
-
-    // Account-wide cap first: requesting a fresh code resets the per-code counter below, but not this.
-    const windowAttempts = await this.countResetAttempt(
-      resetPasswordOtpWindowRedisKey(user.id),
-      RESET_PASSWORD_WINDOW_SECONDS,
+    const { user, key, raw } = await this.assertResetOtp(
+      resetPasswordDto.key,
+      resetPasswordDto.otp,
     );
-    if (windowAttempts > RESET_PASSWORD_OTP_MAX_ATTEMPTS_PER_WINDOW) {
-      throw new HttpException(
-        ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-    // Count every guess against this code before comparing, so brute force stops after the limit.
-    const attempts = await this.recordResetOtpAttempt(user.id, record.codeId);
-    if (attempts > RESET_PASSWORD_OTP_MAX_ATTEMPTS) {
-      throw new HttpException(
-        ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-
-    if (!safeEqualHex(record.hash, hashResetOtp(record.salt, resetPasswordDto.otp))) {
-      throw new BadRequestException(ERROR_MESSAGES.INVALID_RESET_OTP);
-    }
 
     // Single use: GETDEL returns the stored record only to the one request that removes it. If a
     // newer code replaced it in between, that new code is the one that was just burned.
@@ -812,33 +872,67 @@ export class AuthService {
     const userId = user.id;
     // Entering the code from the reset email proves the user controls the mailbox.
     await this.userService.setEmailVerifiedService({ id: userId, emailVerified: true });
-    // Best effort: a missed delete only leaves the counter to expire on its own.
+    // Best effort: a missed delete only leaves the request to expire on its own.
     this.rmqProducer
-      .emit('redis.del', { keys: [resetPasswordOtpWindowRedisKey(userId)] })
-      .catch((error: unknown) => this.logger.warn('Failed to clear reset attempts', error));
+      .emit('redis.del', { keys: [resetRequestRedisKey(resetPasswordDto.key)] })
+      .catch((error: unknown) => this.logger.warn('Failed to clear the reset request', error));
 
     return { ok: true };
   }
 
-  /** Counts a reset guess against the address (5 per code lifetime, 10 per hour), known or not. */
-  private async assertResetGuessAllowed(email: string): Promise<void> {
-    const burst = await this.countResetAttempt(
-      resetPasswordEmailAttemptsRedisKey(email),
+  /**
+   * Checks a reset code without using it up, so the UI can reject a wrong code before asking for a
+   * new password. Guesses share the reset limits: this endpoint gives no extra tries.
+   */
+  async verifyResetOtpService(dto: VerifyResetOtpDto): Promise<VerifyResetOtpResponseDto> {
+    const { codeId } = await this.assertResetOtp(dto.key, dto.otp);
+    // The code is proven, so earlier typos must not block the reset call that follows. Best effort.
+    this.rmqProducer
+      .emit('redis.del', { keys: [resetPasswordOtpAttemptsRedisKey(dto.key, codeId)] })
+      .catch((error: unknown) => this.logger.warn('Failed to clear reset attempts', error));
+    return { ok: true };
+  }
+
+  /**
+   * Counts one guess and compares it to the code of this request. Throws unless the code is right.
+   * Known and unknown addresses take the same steps, so neither the answer nor the limit reveals one.
+   */
+  private async assertResetOtp(requestKey: string, otp: string) {
+    const email = await this.resolveResetEmail({ key: requestKey });
+    const [user] = await this.userService.getUserByField({ field: 'email', value: email });
+
+    const key = resetPasswordOtpRedisKey(requestKey);
+    const raw = await this.redisGet(key, ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE);
+    const record = parseResetOtpRecord(raw);
+    if (!record || !raw) {
+      throw new BadRequestException(ERROR_MESSAGES.INVALID_RESET_OTP);
+    }
+
+    // Count every guess against this code before comparing, so brute force stops after the limit.
+    const attempts = await this.countResetAttempt(
+      resetPasswordOtpAttemptsRedisKey(requestKey, record.codeId),
       RESET_PASSWORD_OTP_TTL_SECONDS,
     );
-    if (burst > RESET_PASSWORD_OTP_MAX_ATTEMPTS) {
+    if (attempts > RESET_PASSWORD_OTP_MAX_ATTEMPTS) {
       throw new HttpException(
         ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
-    const hourly = await this.countResetAttempt(
-      resetPasswordEmailWindowRedisKey(email),
-      RESET_PASSWORD_WINDOW_SECONDS,
-    );
-    if (hourly > RESET_PASSWORD_OTP_MAX_ATTEMPTS_PER_WINDOW) {
-      throw new HttpException(ERROR_MESSAGES.RESET_OTP_WINDOW_LOCKED, HttpStatus.TOO_MANY_REQUESTS);
+
+    // Unknown email, deactivated account, wrong code and a code from before a password change give the
+    // same answer, so a deactivated account cannot reset its way back in and accounts stay hidden.
+    const codeMatches = safeEqualHex(record.hash, hashResetOtp(record.salt, otp));
+    if (
+      !codeMatches ||
+      !user ||
+      user.isActive === false ||
+      !safeEqualHex(record.passwordTag, passwordTagOf(user))
+    ) {
+      throw new BadRequestException(ERROR_MESSAGES.INVALID_RESET_OTP);
     }
+
+    return { user, key, raw, codeId: record.codeId };
   }
 
   /** A failure the user did not cause (Redis, RabbitMQ, database), as opposed to a rejected request. */
@@ -941,7 +1035,7 @@ export class AuthService {
     return { ok: true };
   }
 
-  async resendVerifyEmailService(dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
+  async resendVerifyEmailService(dto: ResendVerifyEmailDto): Promise<ResendVerifyEmailResponseDto> {
     const email = normalizeEmail(dto.email);
     const [user] = await this.userService.getUserByField({ field: 'email', value: email });
     const count = await this.countResetAttempt(
@@ -958,7 +1052,9 @@ export class AuthService {
       user.email &&
       !user.email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)
     ) {
-      await this.sendVerifyEmail(user);
+      // In the background (it logs its own failures): waiting for the mail would make the answer slower
+      // for an unverified account and reveal that the address is registered.
+      void this.sendVerifyEmail(user);
     }
     return { ok: true };
   }
@@ -1005,17 +1101,9 @@ export class AuthService {
   }
 
   /**
-   * Counts one guess against the current reset code (atomic INCR, window = code TTL). Fails closed:
-   * if the counter cannot be updated the guess is refused, since a guess that is not counted could
-   * be brute-forced.
+   * Atomic INCR in a fixed window. Fails closed: if the counter cannot be updated the request is
+   * refused, since a guess that is not counted could be brute-forced.
    */
-  private recordResetOtpAttempt(userId: string, codeId: string): Promise<number> {
-    return this.countResetAttempt(
-      resetPasswordOtpAttemptsRedisKey(userId, codeId),
-      RESET_PASSWORD_OTP_TTL_SECONDS,
-    );
-  }
-
   private async countResetAttempt(key: string, windowSeconds: number): Promise<number> {
     try {
       const { count } = await this.rmqProducer.send<
@@ -1053,7 +1141,8 @@ export class AuthService {
   /**
    * Rotates the refresh token of an existing session. The presented token must hash to the value
    * stored for `{userId, sid}`. A mismatch on an existing session means an old (already rotated)
-   * token was replayed: the session is revoked. Refresh always fails closed: without the stored
+   * token was replayed: the session is revoked, except in the first seconds after the rotation, when
+   * the replacement is sent again (see `resendRotatedTokens`). Refresh always fails closed: without the stored
    * hash there is nothing to verify the token against.
    */
   async refreshTokens(dto: RefreshTokenBodyDto): Promise<LoginResponseDto> {
@@ -1071,13 +1160,24 @@ export class AuthService {
     }
 
     const payload = parseRefreshTokenPayload(verified);
+    const presentedHash = hashRefreshToken(dto.refreshToken);
+    const resent = await this.resendRotatedTokens(payload, presentedHash);
+    if (resent) return resent;
+
     // Consume the stored hash in one step (GETDEL). Of two concurrent refreshes that present the same
     // token, only one can take the hash, so a replayed token cannot mint a second pair.
     const storedHash = await this.redisGetAndDelete(refreshHashRedisKey(payload.sub, payload.sid));
     if (!storedHash) {
+      // A parallel refresh of the same token holds the hash: wait for the pair it issues.
+      for (let i = 0; i < ROTATION_WAIT_ATTEMPTS; i++) {
+        if (!(await this.redisGet(sessionRedisKey(payload.sub, payload.sid)))) break;
+        const parallel = await this.resendRotatedTokens(payload, presentedHash);
+        if (parallel) return parallel;
+        await new Promise((resolve) => setTimeout(resolve, ROTATION_WAIT_MS));
+      }
       throw new UnauthorizedException(ERROR_MESSAGES.INVALID_OR_EXPIRED_REFRESH_TOKEN);
     }
-    if (!safeEqualHex(storedHash, hashRefreshToken(dto.refreshToken))) {
+    if (!safeEqualHex(storedHash, presentedHash)) {
       this.logger.warn(`Refresh token reuse for user ${payload.sub}, revoking session`);
       await this.revokeSession(payload.sub, payload.sid);
       throw new UnauthorizedException(ERROR_MESSAGES.INVALID_OR_EXPIRED_REFRESH_TOKEN);
@@ -1108,7 +1208,10 @@ export class AuthService {
         throw new UnauthorizedException(ERROR_MESSAGES.ACCOUNT_DEACTIVATED);
       }
       // Same session id, new refresh token: the stored hash is replaced, so the old one is dead.
-      const issued = await this.issueTokens(user, payload.sid);
+      const issue = newRefreshTokenIssue();
+      const issued = await this.issueTokens(user, payload.sid, issue);
+      // Before the revoke check below, so a revoke that lands later deletes this record as well.
+      await this.rememberRotation(payload, presentedHash, issue);
 
       // A revoke (logout, password change, deactivation) that ran while this refresh was in flight wins.
       // It wrote its marker after `startedAt`, so the session written above must not survive.
@@ -1125,8 +1228,54 @@ export class AuthService {
     } catch (error) {
       if (!revoked && !(error instanceof UnauthorizedException)) {
         await this.restoreRefreshHash(payload.sub, payload.sid, storedHash);
+        // The old token is valid again, so it must not be answered with the pair that was dropped.
+        this.rmqProducer
+          .emit('redis.del', {
+            keys: [rotatedRefreshRedisKey(payload.sub, payload.sid, presentedHash)],
+          })
+          .catch((e: unknown) => this.logger.warn('Failed to clear a refresh rotation', e));
       }
       throw error;
+    }
+  }
+
+  /**
+   * A page reload or a lost response can leave the browser with a token that was just rotated. Within
+   * `REFRESH_ROTATION_GRACE_SECONDS` it gets the same replacement again instead of losing its session.
+   * Nothing is rotated here, so every caller ends up with the one refresh token Redis knows. Returns
+   * `null` when the token was not rotated recently.
+   */
+  private async resendRotatedTokens(
+    payload: JwtRefreshPayload,
+    presentedHash: string,
+  ): Promise<LoginResponseDto | null> {
+    const issue = parseRefreshTokenIssue(
+      await this.redisGet(rotatedRefreshRedisKey(payload.sub, payload.sid, presentedHash)),
+    );
+    if (!issue) return null;
+    const [user] = await this.userService.getUserByField({ field: 'id', value: payload.sub });
+    // Checked last: a logout or revoke deletes the session, and no session is written here.
+    const sessionStillOpen = await this.redisGet(sessionRedisKey(payload.sub, payload.sid));
+    if (!user || user.isActive === false || !sessionStillOpen) {
+      throw new UnauthorizedException(ERROR_MESSAGES.INVALID_OR_EXPIRED_REFRESH_TOKEN);
+    }
+    return this.signTokens(user, payload.sid, issue);
+  }
+
+  /** Best effort: without this record a replay of the old token is simply treated as reuse. */
+  private async rememberRotation(
+    payload: JwtRefreshPayload,
+    presentedHash: string,
+    issue: RefreshTokenIssue,
+  ): Promise<void> {
+    try {
+      await this.rmqProducer.send('redis.set', {
+        key: rotatedRefreshRedisKey(payload.sub, payload.sid, presentedHash),
+        value: JSON.stringify(issue),
+        ttlSeconds: REFRESH_ROTATION_GRACE_SECONDS,
+      });
+    } catch (error) {
+      this.logger.warn('Failed to record a refresh rotation', error);
     }
   }
 

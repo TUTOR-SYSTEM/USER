@@ -50,10 +50,12 @@ export const registerSchema = z.object({
   password: newPasswordSchema,
   firstName: z
     .string({ message: AUTH_MESSAGES.FIRST_NAME_REQUIRED })
+    .trim()
     .min(1, { message: AUTH_MESSAGES.FIRST_NAME_REQUIRED })
     .max(25, { message: AUTH_MESSAGES.FIRST_NAME_MAX }),
   lastName: z
     .string({ message: AUTH_MESSAGES.LAST_NAME_REQUIRED })
+    .trim()
     .min(1, { message: AUTH_MESSAGES.LAST_NAME_REQUIRED })
     .max(25, { message: AUTH_MESSAGES.LAST_NAME_MAX }),
 });
@@ -91,17 +93,45 @@ export const logoutSchema = z.object({
     .uuid({ message: ERROR_MESSAGES.INVALID_SESSION }),
 });
 
-export const forgotPasswordSchema = z.object({
+export const resendVerifyEmailSchema = z.object({
   email: emailFieldSchema,
 });
 
+/**
+ * Who a reset code is sent to: the opaque `key` returned by forgot-password (the UI keeps it in the
+ * URL instead of the address), or the email itself. `key` wins when both are sent.
+ */
+const resetTargetFields = {
+  key: z.string().uuid({ message: ERROR_MESSAGES.INVALID_RESET_OTP }).optional(),
+  email: emailFieldSchema.optional(),
+};
+const requireResetTarget = (data: { key?: string; email?: string }, ctx: z.RefinementCtx) => {
+  if (data.key || data.email) return;
+  ctx.addIssue({
+    code: z.ZodIssueCode.custom,
+    message: AUTH_MESSAGES.EMAIL_REQUIRED,
+    path: ['email'],
+  });
+};
+
+export const forgotPasswordSchema = z.object(resetTargetFields).superRefine(requireResetTarget);
+
+// The 6-digit code from the reset email. Digits only; the server compares it to a stored hash.
+const otpFieldSchema = z
+  .string({ message: AUTH_MESSAGES.OTP_REQUIRED })
+  .regex(/^\d{6}$/, { message: AUTH_MESSAGES.OTP_INVALID });
+
+/** Checking or using a code needs the request `key`: an email alone must not use up its guesses. */
+const resetKeySchema = z
+  .string({ message: ERROR_MESSAGES.INVALID_RESET_OTP })
+  .uuid({ message: ERROR_MESSAGES.INVALID_RESET_OTP });
+
+export const verifyResetOtpSchema = z.object({ key: resetKeySchema, otp: otpFieldSchema });
+
 const resetPasswordBodySchema = z
   .object({
-    email: emailFieldSchema,
-    // The 6-digit code from the reset email. Digits only; the server compares it to a stored hash.
-    otp: z
-      .string({ message: AUTH_MESSAGES.OTP_REQUIRED })
-      .regex(/^\d{6}$/, { message: AUTH_MESSAGES.OTP_INVALID }),
+    key: resetKeySchema,
+    otp: otpFieldSchema,
     password: newPasswordSchema,
     confirmPassword: z
       .string({ message: AUTH_MESSAGES.CONFIRM_PASSWORD_REQUIRED })

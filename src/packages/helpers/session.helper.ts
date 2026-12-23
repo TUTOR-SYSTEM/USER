@@ -13,6 +13,15 @@ export const sessionRedisKey = (userId: string, sid: string): string => `session
 export const refreshHashRedisKey = (userId: string, sid: string): string =>
   `refresh:${userId}:${sid}`;
 
+/**
+ * Written for a refresh token that was just rotated away: which token replaced it. It lives under the
+ * `refresh:{userId}:` prefix, so revoking every session of the user deletes it too.
+ */
+export const rotatedRefreshRedisKey = (userId: string, sid: string, tokenHash: string): string =>
+  `${refreshHashRedisKey(userId, sid)}:rotated:${tokenHash}`;
+/** How long a rotated token still gets its replacement again (reload or lost response mid-refresh). */
+export const REFRESH_ROTATION_GRACE_SECONDS = 30;
+
 /** Prefixes for revoking every session of one user (`redis.delByPrefix`). Trailing colon included. */
 export const sessionPrefixOf = (userId: string): string => `session:${userId}:`;
 export const refreshPrefixOf = (userId: string): string => `refresh:${userId}:`;
