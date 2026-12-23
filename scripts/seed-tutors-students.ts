@@ -4,10 +4,12 @@
  *
  * Usage: bun scripts/seed-tutors-students.ts
  * Optional:
- *   SEED_PASSWORD='Test@12345' (shared password, min 8 chars)
+ *   SEED_PASSWORD=<required> (shared password, min 8 chars)
  *   SEED_EMAIL_DOMAIN=example.test (default example.test)
  */
 import 'dotenv/config';
+import './_guard-not-production';
+import { requireSeedPassword } from './_seed-password';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from './lib/prisma';
 import { hashData } from '../src/packages/helpers/hashingData.helper';
@@ -150,7 +152,7 @@ async function uniqueStudentCode(db: PrismaClient): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  const password = process.env.SEED_PASSWORD?.trim() || 'Test@12345';
+  const password = requireSeedPassword();
   const domain = (process.env.SEED_EMAIL_DOMAIN ?? 'example.test').trim() || 'example.test';
   if (password.length < 8) {
     console.error('SEED_PASSWORD must be at least 8 characters.');
