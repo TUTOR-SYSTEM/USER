@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import './_guard-not-production';
+import { requireSeedPassword } from './_seed-password';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from './lib/prisma';
 import { hashData } from '../src/packages/helpers/hashingData.helper';
@@ -9,7 +11,6 @@ const SEED_ACCOUNTS = [
     username: 'admin',
     firstName: 'Admin',
     lastName: 'Account',
-    password: 'Haidangphan123@',
     role: 'ADMIN' as const,
   },
   {
@@ -17,7 +18,6 @@ const SEED_ACCOUNTS = [
     username: 'tutor',
     firstName: 'Tutor',
     lastName: 'Account',
-    password: 'Tutor@123456',
     role: 'TUTOR' as const,
   },
   {
@@ -25,7 +25,6 @@ const SEED_ACCOUNTS = [
     username: 'student',
     firstName: 'Student',
     lastName: 'Account',
-    password: 'Student@123456',
     userCode: 'ABC123',
     role: 'STUDENT' as const,
   },
@@ -35,7 +34,6 @@ const SEED_ACCOUNTS = [
     firstName: 'Parent',
     lastName: 'Account',
     userCode: 'ABC456',
-    password: 'Parent@123456',
     role: 'PARENT' as const,
   },
 ] satisfies Array<{
@@ -43,7 +41,6 @@ const SEED_ACCOUNTS = [
   username: string;
   firstName: string;
   lastName: string;
-  password: string;
   userCode?: string;
   role: 'ADMIN' | 'STUDENT' | 'PARENT' | 'TUTOR';
 }>;
@@ -80,7 +77,7 @@ async function main(): Promise<void> {
       continue;
     }
 
-    const hashedPassword = await hashData(account.password);
+    const hashedPassword = await hashData(requireSeedPassword());
     await db.user.create({
       data: {
         id: randomUUID(),

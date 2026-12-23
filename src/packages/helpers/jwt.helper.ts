@@ -31,6 +31,8 @@ export type JwtAccessPayload = {
   typ: 'access';
   role: JwtUserRole;
   sid: string;
+  /** Present only while the account still has a temporary password. Other services refuse such tokens. */
+  mustChangePassword?: true;
 };
 
 export type JwtRefreshPayload = {
@@ -54,7 +56,7 @@ export type JwtTokensConfig = {
 
 export async function signAccessToken(
   jwtService: JwtSignContract,
-  payload: Pick<JwtAccessPayload, 'sub' | 'email' | 'role' | 'sid'>,
+  payload: Pick<JwtAccessPayload, 'sub' | 'email' | 'role' | 'sid' | 'mustChangePassword'>,
   config: JwtTokensConfig,
 ): Promise<string> {
   const body: JwtAccessPayload = { ...payload, typ: 'access' };

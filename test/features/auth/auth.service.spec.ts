@@ -127,6 +127,23 @@ describe('AuthService', () => {
   const sessionKeys = () => [...rmq.store.keys()].filter((k) => k.startsWith('session:'));
 
   describe('login', () => {
+    it.each([true, false])(
+      'marks the access token only while the password is temporary (%s)',
+      async (mustChangePassword) => {
+        userService.getUserByField.mockResolvedValue([
+          user({ password: correctHash, mustChangePassword }),
+        ]);
+
+        const out = await service.loginService({
+          email: 'student@example.test',
+          password: 'correct-password',
+        });
+
+        const access = jwt.decode(out.accessToken) as Record<string, unknown>;
+        expect(access.mustChangePassword).toBe(mustChangePassword ? true : undefined);
+      },
+    );
+
     it('returns access and refresh tokens that both carry a sid, and records the session', async () => {
       userService.getUserByField.mockResolvedValue([user({ password: correctHash })]);
 

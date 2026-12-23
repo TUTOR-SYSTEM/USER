@@ -285,7 +285,7 @@ bun run db:push        # pushes schema directly (dev only)
 ## Seed Scripts
 
 ```bash
-bun run db:seed:user          # Create a single test user
+SEED_PASSWORD=... bun run db:seed:user          # Create a single test user
 bun run db:seed:users-bulk    # Bulk create users
 bun run db:seed:categories    # Seed default categories
 bun run db:seed:wallet        # Seed test wallets

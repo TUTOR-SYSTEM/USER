@@ -2,15 +2,16 @@
  * Seed one account per role (TUTOR / STUDENT / PARENT) with the same password.
  *
  * Usage: bun scripts/seed-role-accounts.ts
- * Shared password: Admin123@ (override with SEED_PASSWORD)
+ * Shared password: SEED_PASSWORD (required)
  * STUDENT and PARENT get a 6-character `userCode` so they can use code login.
  */
 import 'dotenv/config';
+import './_guard-not-production';
+import { requireSeedPassword } from './_seed-password';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from './lib/prisma';
 import { hashData } from '../src/packages/helpers/hashingData.helper';
 
-const DEFAULT_PASSWORD = 'Admin123@';
 
 const SEED_ACCOUNTS = [
   {
@@ -46,7 +47,7 @@ const SEED_ACCOUNTS = [
 }>;
 
 async function main(): Promise<void> {
-  const password = process.env.SEED_PASSWORD?.trim() || DEFAULT_PASSWORD;
+  const password = requireSeedPassword();
   if (password.length < 8) {
     console.error('SEED_PASSWORD must be at least 8 characters.');
     process.exit(1);
