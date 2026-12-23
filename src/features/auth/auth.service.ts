@@ -337,7 +337,11 @@ export class AuthService {
     // JWT claim stays a string: accounts without an email (phone-only parents) carry ''.
     const payload = { sub: user.id, email: user.email ?? '', role: user.role as JwtUserRole };
     const [accessToken, refreshToken] = await Promise.all([
-      signAccessToken(this.jwtService, { ...payload, sid }, this.jwtTokensConfig),
+      signAccessToken(
+        this.jwtService,
+        { ...payload, sid, ...(user.mustChangePassword ? { mustChangePassword: true } : {}) },
+        this.jwtTokensConfig,
+      ),
       signRefreshToken(
         this.jwtService,
         { sub: user.id, email: user.email ?? '', sid },
