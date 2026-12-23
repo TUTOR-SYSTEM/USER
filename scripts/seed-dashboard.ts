@@ -16,6 +16,8 @@
  *   TUTOR_EMAIL=someone@x.com bun scripts/seed-dashboard.ts
  */
 import 'dotenv/config';
+import './_guard-not-production';
+import { requireSeedPassword } from './_seed-password';
 import { randomUUID } from 'node:crypto';
 import { and, eq, ilike, like } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -88,7 +90,7 @@ async function main(): Promise<void> {
         username: 'tutor_' + id.slice(0, 8),
         firstName: 'Tutor',
         lastName: 'Demo',
-        password: await hashData('Tutor@123456'),
+        password: await hashData(requireSeedPassword()),
         role: 'TUTOR',
       });
       tutor = { id, role: 'TUTOR' };
@@ -99,7 +101,7 @@ async function main(): Promise<void> {
 
     // 2. Upsert students ───────────────────────────────────────────────────
     const studentIds: string[] = [];
-    const hashed = await hashData('Student@123456');
+    const hashed = await hashData(requireSeedPassword());
     for (let i = 0; i < NUM_STUDENTS; i++) {
       const email = `dsh.student${i + 1}@student.dev`;
       const [existing] = await db

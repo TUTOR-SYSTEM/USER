@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import 'dotenv/config';
+import './_guard-not-production';
 import { randomUUID } from 'node:crypto';
 import { createPrismaClient } from './lib/prisma';
 

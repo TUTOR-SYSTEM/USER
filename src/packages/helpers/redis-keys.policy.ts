@@ -19,18 +19,23 @@ export const SENSITIVE_KEY_PREFIXES: readonly string[] = [
   'current-password-attempts:',
   'forgot-password-rate:',
   'login-fail:',
-  // Kept in step with third-service's copy (third PR #24): third now refuses these unless signed,
-  // so an unsigned call fails with 403 and breaks reset-password, verify-email resend and the
-  // actor replay check. They are counters written by `user` (see INCR_ALLOWED_PREFIXES below).
+  // Infrastructure throttling counters written inside third: token bucket, upload quota and
+  // per-recipient mail quota. Deleting or poisoning them disables rate limiting (report F-23).
+  'ratelimit:',
+  'upload-rate:',
+  'mail-rate:',
+  // Counters and replay markers written by `user` (they are in INCR_ALLOWED_PREFIXES below).
+  // Without them here, an unsigned `redis.del`/`redis.set` on the queue could reset the
+  // reset-password / verify-email limits or wipe the actor replay markers.
   'reset-password-email-attempts:',
   'reset-password-email-window:',
   'verify-email-resend-rate:',
   'rpc-actor-replay:',
-  // S5: per-actor parent-email lookup budget (see student.service); must be signed like the others.
+  // S5: per-actor budget of parent-email lookups in student create/update (written by `user`).
   'student-create-rate:',
-  // One-time parent "set your password" links (S5 follow-up): a grant to set a password.
+  // One-time parent "set your password" links written by `user` (S5 follow-up).
   'parent-setup:',
-  // rpcSig / identity-seal replay markers written by third itself.
+  // rpcSig / identity-seal replay markers written by third itself (RpcReplayGuard).
   'rpc-replay:',
 ];
 
@@ -54,9 +59,15 @@ export const INCR_ALLOWED_PREFIXES: readonly string[] = [
   'forgot-password-rate:',
   'current-password-attempts:',
   'rpc-actor-replay:',
+  // Per-recipient mail counters written by EmailRpcController (report F-07, fixed in F-21).
+  'mail-rate:',
+  // Address-based reset/verify counters written by `user`. Its policy copy already lists them
+  // (fix(auth) dd18bef); third must accept them or `redis.incr` fails with 400 (same class as F-21).
   'reset-password-email-attempts:',
   'reset-password-email-window:',
   'verify-email-resend-rate:',
+  // S5: per-actor parent-email lookup budget (written by `user`, see student.service).
+  'student-create-rate:',
 ];
 
 function hasPrefix(key: unknown, prefixes: readonly string[]): boolean {
