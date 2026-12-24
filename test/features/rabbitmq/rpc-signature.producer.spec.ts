@@ -52,10 +52,10 @@ describe('RmqProducer rpcSig signing (report F-01, F-07)', () => {
     expect(verifyRpcSignature('redis.del', dataOf(third.emit.mock.calls[0]), SECRET)).toBe(true);
   });
 
-  it('leaves non-sensitive and session-read messages unsigned', async () => {
+  it('leaves only session reads unsigned; any other redis key is signed (S-05)', async () => {
     await producer.send('redis.set', { key: 'cache:x', value: 'v' });
     await producer.send('redis.get', { key: 'session:u1:s1' });
-    expect(dataOf(third.send.mock.calls[0]).rpcSig).toBeUndefined();
+    expect(dataOf(third.send.mock.calls[0]).rpcSig).toBeDefined();
     expect(dataOf(third.send.mock.calls[1]).rpcSig).toBeUndefined();
   });
 
