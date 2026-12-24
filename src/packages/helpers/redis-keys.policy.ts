@@ -99,15 +99,14 @@ export function redisKeysOf(pattern: string, data: unknown): unknown[] {
 }
 
 /**
- * Policy: which RPC messages must carry a valid rpcSig. `email.*` always does;
- * `redis.*` does when it touches a sensitive family (except unsigned reads of session keys).
- * Non-sensitive keys are unchanged.
+ * Policy: which RPC messages must carry a valid rpcSig. `email.*` and `upload.owner` always do.
+ * `redis.*` is an allow-list (report S-05): only reads whose keys are all in
+ * UNSIGNED_READABLE_PREFIXES may be unsigned, so a new key family is closed by default.
  */
 export function requiresRpcSignature(pattern: string, data: unknown): boolean {
-  if (pattern.startsWith('email.')) return true;
+  if (pattern.startsWith('email.') || pattern === 'upload.owner') return true;
   if (!pattern.startsWith('redis.')) return false;
-  const sensitive = redisKeysOf(pattern, data).filter(isSensitiveRedisKey);
-  if (sensitive.length === 0) return false;
-  if (READ_PATTERNS.has(pattern) && sensitive.every(isUnsignedReadableKey)) return false;
-  return true;
+  if (!READ_PATTERNS.has(pattern)) return true;
+  const keys = redisKeysOf(pattern, data);
+  return keys.length === 0 || !keys.every(isUnsignedReadableKey);
 }
