@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
@@ -330,6 +331,28 @@ export class AuthService {
   }
 
   /**
+   * An account with a real mailbox must have verified it before it gets a session; accounts without
+   * one (no email, or the placeholder domain) are exempt. Runs only after the password was checked,
+   * so it reveals nothing to a stranger. A new link is mailed, within the per-address resend limit.
+   */
+  private async assertEmailVerified(user: User): Promise<void> {
+    const email = user.email;
+    if (user.emailVerified || !email || email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)) return;
+    // A disabled account gets the usual disabled answer from `issueLoginResponse`, and no mail.
+    if (user.isActive === false) return;
+    try {
+      await this.assertAddressSlot(
+        verifyEmailResendRedisKey(email),
+        VERIFY_EMAIL_RESEND_MAX_PER_WINDOW,
+      );
+      void this.sendVerifyEmail(user);
+    } catch (error) {
+      this.logger.warn(`Verification mail not re-sent to user ${user.id}`, error);
+    }
+    throw new ForbiddenException(ERROR_MESSAGES.EMAIL_NOT_VERIFIED);
+  }
+
+  /**
    * Signs an access/refresh pair bound to `sid` and stores the session in Redis. Both keys are
    * awaited: a token must never be handed out for a session that did not get recorded.
    */
@@ -633,6 +656,7 @@ export class AuthService {
       value: email,
     });
     const user = await this.verifyCredentialsWithLockout(identifier, found, loginDto.password);
+    await this.assertEmailVerified(user);
 
     return this.issueLoginResponse(user);
   }
@@ -652,6 +676,7 @@ export class AuthService {
 
     const found = rows.find((u) => u.role === dto.role);
     const user = await this.verifyCredentialsWithLockout(identifier, found, dto.password);
+    await this.assertEmailVerified(user);
 
     return this.issueLoginResponse(user);
   }
@@ -660,9 +685,10 @@ export class AuthService {
   async facebookLoginService(profile: FacebookProfile): Promise<LoginResponseDto> {
     // An existing account signs in with Facebook only once it is already bound to this Facebook id
     // (see findOrCreateOAuthUser); a new address gets a new account bound to it.
-    return this.issueLoginResponse(
-      await this.findOrCreateOAuthUser(profile, { facebookId: profile.facebookId }),
-    );
+    const user = await this.findOrCreateOAuthUser(profile, { facebookId: profile.facebookId });
+    // Facebook does not prove the address, so a new account verifies it like a password sign-up.
+    await this.assertEmailVerified(user);
+    return this.issueLoginResponse(user);
   }
 
   async googleLoginService(profile: GoogleProfile): Promise<LoginResponseDto> {

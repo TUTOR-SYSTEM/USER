@@ -48,6 +48,10 @@ export const ERROR_TRANSLATIONS = {
     vi: 'Tài khoản này đăng nhập bằng Google/Facebook, không có mật khẩu',
     en: 'This account signs in with Google or Facebook and has no password',
   },
+  EMAIL_NOT_VERIFIED: {
+    vi: 'Email chưa được xác minh — vui lòng mở liên kết trong thư xác minh rồi đăng nhập lại',
+    en: 'Email not verified — open the link in the verification mail, then sign in again',
+  },
   INVALID_CREDENTIALS: {
     vi: 'Thông tin đăng nhập không đúng',
     en: 'Invalid credentials',

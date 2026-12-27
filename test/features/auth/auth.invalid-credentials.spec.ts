@@ -28,6 +28,7 @@ function buildUser(overrides: Record<string, unknown> = {}) {
     lastName: 'Le',
     role: 'STUDENT',
     isActive: true,
+    emailVerified: true,
     password: '',
     ...overrides,
   };
@@ -135,5 +136,40 @@ describe('AuthService invalid credentials (HTTP status 401)', () => {
     expect(error).toBeInstanceOf(UnauthorizedException);
     expect((error as UnauthorizedException).getStatus()).toBe(HttpStatus.UNAUTHORIZED);
     expect((error as UnauthorizedException).message).toBe(ERROR_MESSAGES.ACCOUNT_DEACTIVATED);
+  });
+
+  describe('email verification', () => {
+    const login = () =>
+      service.loginService({
+        email: 'student@example.test',
+        password: 'correct-password',
+      } as never);
+    const sentPatterns = () => rmq.send.mock.calls.map(([pattern]) => pattern);
+
+    it('refuses an unverified mailbox, without a session, and mails a new link', async () => {
+      userService.getUserByField.mockResolvedValue([
+        buildUser({ password: correctPasswordHash, emailVerified: false }),
+      ]);
+
+      const error = await captureError(login());
+
+      expect((error as Error).message).toBe(ERROR_MESSAGES.EMAIL_NOT_VERIFIED);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(sentPatterns()).toContain('email.sendVerifyEmail');
+      expect(
+        rmq.send.mock.calls.filter(([p, body]) => p === 'redis.set' && /session/.test(body?.key)),
+      ).toHaveLength(0);
+    });
+
+    it.each([null, 'ABC123@no-email.local'])(
+      'lets an account without a mailbox (%s) sign in',
+      async (email) => {
+        userService.getUserByField.mockResolvedValue([
+          buildUser({ password: correctPasswordHash, emailVerified: false, email }),
+        ]);
+
+        await expect(login()).resolves.toHaveProperty('accessToken');
+      },
+    );
   });
 });

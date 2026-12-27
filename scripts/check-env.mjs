@@ -11,9 +11,9 @@
  *   node scripts/check-env.mjs docker.env   (dùng tham số vị trí: Node tự bắt cờ --env-file)
  *
  * Nội dung kiểm tra (bám sát các điểm thực sự gây lỗi trong repo):
- *   - Nội suy của docker-compose.yml: REDIS_PASSWORD, RABBITMQ_USER/PASSWORD
+ *   - Nội suy của docker-compose.yml: REDIS_PASSWORD, RABBITMQ_USER_SERVICE_PASSWORD
  *   - main.ts: các khoá RPC_KEY_* (>= 32 ký tự)
- *   - getJwtTokensConfig(): JWT_ACCESS_SECRET (hoặc JWT_SECRET)
+ *   - getJwtTokensConfig(): JWT_ACCESS_SECRET (hoặc JWT_SECRET), JWT_REFRESH_SECRET
  *   - Prisma: DATABASE_URL, hoặc đủ bộ POSTGRES_* để dựng URL
  *   - Chỉ cảnh báo: CORS_ALLOWED_ORIGINS, THIRD_QUEUE, giá trị placeholder trong production
  *
@@ -32,12 +32,12 @@ const POSTGRES_PARTS = [
   'POSTGRES_USER',
   'POSTGRES_PASSWORD',
 ];
-const PLACEHOLDER_PATTERN = /change[_-]?me|<[^>]+>|example\.com|your[-_]?/i;
+const PLACEHOLDER_PATTERN = /replace-with|change[_-]?me|<[^>]+>|example\.com|your[-_]?/i;
 
 const REQUIRED = [
   ['REDIS_PASSWORD', 'docker-compose.yml dựng REDIS_URL từ biến này và Redis yêu cầu mật khẩu'],
-  ['RABBITMQ_USER', 'docker-compose.yml nội suy biến này cho kết nối broker'],
-  ['RABBITMQ_PASSWORD', 'docker-compose.yml nội suy biến này cho kết nối broker'],
+  ['RABBITMQ_USER_SERVICE_PASSWORD', 'docker-compose.yml bắt buộc biến này cho tài khoản user_svc'],
+  ['JWT_REFRESH_SECRET', 'jwt-sign.config.ts từ chối khởi động nếu thiếu secret ký refresh token'],
 ];
 
 function parseArgs(argv) {
@@ -159,7 +159,12 @@ function main() {
 
   // ── Kiểm tra định dạng/giá trị ───────────────────────────────────────────
   // S-04: one key per service pair; RPC_ACTOR_SECRET only fills in for a pair whose key is unset.
-  for (const key of ['RPC_KEY_GATEWAY_USER', 'RPC_KEY_TUTOR_USER', 'RPC_KEY_THIRD_USER', 'RPC_ACTOR_SECRET']) {
+  for (const key of [
+    'RPC_KEY_GATEWAY_USER',
+    'RPC_KEY_TUTOR_USER',
+    'RPC_KEY_THIRD_USER',
+    'RPC_ACTOR_SECRET',
+  ]) {
     const value = get(key);
     if (value && value.length < MIN_SECRET_LENGTH) {
       error(key, `quá ngắn (${value.length} ký tự, cần >= ${MIN_SECRET_LENGTH})`);
@@ -185,7 +190,16 @@ function main() {
 
   // Giá trị mẫu không được lọt vào boot production.
   if (nodeEnv === 'production') {
-    const placeholderKeys = [...REQUIRED.map(([key]) => key), 'JWT_ACCESS_SECRET', 'JWT_SECRET'];
+    const placeholderKeys = [
+      ...REQUIRED.map(([key]) => key),
+      'JWT_ACCESS_SECRET',
+      'JWT_REFRESH_SECRET',
+      'JWT_SECRET',
+      'RPC_KEY_GATEWAY_USER',
+      'RPC_KEY_TUTOR_USER',
+      'RPC_KEY_THIRD_USER',
+      'RPC_ACTOR_SECRET',
+    ];
     for (const key of placeholderKeys) {
       const value = get(key);
       if (value && PLACEHOLDER_PATTERN.test(value)) {
@@ -197,6 +211,13 @@ function main() {
   // ── Cảnh báo không chặn boot ─────────────────────────────────────────────
   if (!has('CORS_ALLOWED_ORIGINS') && !has('CORS_ORIGIN')) {
     warn('CORS_ALLOWED_ORIGINS', 'chưa đặt — trình duyệt sẽ bị CORS chặn ở môi trường thật');
+  }
+  // Tên biến của gateway: user-service không đọc.
+  for (const [wrong, right] of [
+    ['CORS_ORIGINS', 'CORS_ALLOWED_ORIGINS'],
+    ['TRUST_PROXY_HOPS', 'TRUST_PROXY'],
+  ]) {
+    if (has(wrong)) warn(wrong, `không được đọc, dùng ${right}`);
   }
   if (!has('THIRD_QUEUE')) {
     warn('THIRD_QUEUE', 'chưa đặt — RPC client dùng mặc định third_queue');
