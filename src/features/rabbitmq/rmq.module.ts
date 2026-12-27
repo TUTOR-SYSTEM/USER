@@ -1,5 +1,6 @@
 import { Global, Module } from '@nestjs/common';
-import { ClientsModule, Transport } from '@nestjs/microservices';
+import { ClientsModule } from '@nestjs/microservices';
+import { rmqClientProvider } from './rmq-exchange';
 import {
   RABBITMQ_URL,
   RMQ_QUEUES,
@@ -10,16 +11,13 @@ import {
 } from './rmq.constants';
 import { RmqProducer } from './rmq.producer';
 
-const rmqClient = (name: RmqTarget) => ({
-  name,
-  transport: Transport.RMQ as const,
-  options: {
+const rmqClient = (name: RmqTarget) =>
+  rmqClientProvider(name, 'user', {
     urls: [RABBITMQ_URL],
     queue: RMQ_QUEUES[name],
     queueOptions: { durable: true },
     persistent: true,
-  },
-});
+  });
 
 @Global()
 @Module({

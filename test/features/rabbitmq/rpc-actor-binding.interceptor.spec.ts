@@ -18,11 +18,11 @@ function rpcContext(data: unknown, pattern: string, type: 'rpc' | 'http' = 'rpc'
 }
 
 /** Signs a payload the way the gateway does (actor signature + bind). */
-function sign(payload: Record<string, unknown>, pattern: string) {
+function sign(payload: Record<string, unknown>, pattern: string, secret = SECRET) {
   const sigTs = Date.now();
   const actorSig = computeRpcActorSignature(
     { actorId: 'admin-1', actorRole: 'ADMIN', actorSid: '', actorSigTs: sigTs },
-    SECRET,
+    secret,
   );
   const signed: Record<string, unknown> = {
     ...payload,
@@ -34,7 +34,7 @@ function sign(payload: Record<string, unknown>, pattern: string) {
   };
   signed.actorBind = computeRpcBindSignature(
     { pattern, payloadHash: hashRpcPayload(signed), actorSig, actorSigTs: sigTs },
-    SECRET,
+    secret,
   );
   return signed;
 }
@@ -93,5 +93,22 @@ describe('RpcActorBindingInterceptor', () => {
     await expect(
       lastValueFrom(interceptor.intercept(rpcContext({ actorSig: 'x' }, 'p.x', 'http'), next)),
     ).resolves.toBe('handled');
+  });
+
+  it('only lets the tutor-service key call the two link patterns (S-04)', async () => {
+    const tutorKey = 'tutor-pair-key-tutor-pair-key-123456';
+    process.env.RPC_KEY_TUTOR_USER = tutorKey;
+    try {
+      const allowed = 'user.linkStudentsToTutor';
+      await expect(run(sign({ classId: 'c' }, allowed, tutorKey), allowed)).resolves.toBe(
+        'handled',
+      );
+      const refused = 'admin.deleteStudent';
+      await expect(run(sign({ id: 'u' }, refused, tutorKey), refused)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    } finally {
+      delete process.env.RPC_KEY_TUTOR_USER;
+    }
   });
 });

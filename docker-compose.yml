@@ -13,6 +13,8 @@ x-infra-env: &infra-env
 
 services:
   user:
+    # Trên VPS, deploy.sh đặt SERVICE_IMAGE là image trên Docker Hub.
+    image: ${SERVICE_IMAGE:-tutor-user:latest}
     networks: [app-network]
     build:
       context: .
@@ -24,8 +26,10 @@ services:
       <<: *infra-env
       RABBITMQ_HOST: rabbitmq
       RABBITMQ_PORT: '5672'
-      RABBITMQ_USER: ${RABBITMQ_USER:?set RABBITMQ_USER}
-      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+      RABBITMQ_USER: user_svc
+      # Publish through per-target exchanges; the account may not write to amq.default.
+      RMQ_EXCHANGES: 'true'
+      RABBITMQ_PASSWORD: ${RABBITMQ_USER_SERVICE_PASSWORD:?set RABBITMQ_USER_SERVICE_PASSWORD}
       PORT: '4001'
       NODE_ENV: production
       # Session check (JWT -> third redis): fail closed unless explicitly opened.

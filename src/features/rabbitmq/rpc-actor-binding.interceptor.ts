@@ -9,7 +9,9 @@ import type { RmqContext } from '@nestjs/microservices';
 import { Observable } from 'rxjs';
 import { ERROR_MESSAGES } from 'src/data/constants';
 import { verifyRpcBindSignature } from '@packages/helpers/rpc-actor-signature.helper';
-import { rpcSecretsFor } from '@packages/helpers/rpc-keys.helper';
+import { rpcSecretsOfPeers, type RpcService } from '@packages/helpers/rpc-keys.helper';
+
+const TUTOR_PATTERNS = new Set(['user.linkStudentsToTutor', 'user.releaseStudentParent']);
 
 /**
  * A gateway-signed actor must arrive with the pattern and payload it was signed for. The actor
@@ -26,7 +28,9 @@ export class RpcActorBindingInterceptor implements NestInterceptor {
     const data = context.switchToRpc().getData<{ actorSig?: unknown } | undefined>();
     if (typeof data?.actorSig !== 'string') return next.handle();
     const pattern = context.switchToRpc().getContext<RmqContext>().getPattern();
-    const verified = rpcSecretsFor('user').some((secret) =>
+    // S-04: tutor-service only calls the two link patterns; everything else is the gateway's.
+    const peers: RpcService[] = TUTOR_PATTERNS.has(pattern) ? ['gateway', 'tutor'] : ['gateway'];
+    const verified = rpcSecretsOfPeers('user', peers).some((secret) =>
       verifyRpcBindSignature(pattern, data, secret),
     );
     if (!verified) {

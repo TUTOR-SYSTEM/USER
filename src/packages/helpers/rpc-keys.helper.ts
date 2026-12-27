@@ -3,11 +3,12 @@
  * leaks its key can forge RPC messages only on the pairs it belongs to, not on the others.
  *
  * Env names are fixed per pair (`RPC_KEY_<A>_<B>`). `RPC_ACTOR_SECRET` is the legacy key shared by
- * all services: it is still read during the rollout window (sender falls back to it when the pair key
- * is unset, responder accepts it next to the pair keys). Remove it once every pair key is set.
+ * all services: it is used only for a pair whose own key is unset, so setting every pair key retires
+ * it. Remove it then.
  *
- * Responders accept a message when ANY key they hold verifies it (see `rpcSecretsFor`). A forged
- * message therefore needs a key of a pair the attacker controls, and that key only covers that pair.
+ * A responder must also limit what each peer's key may do (`rpcPeerKeys`, `rpcSecretsOfPeers`):
+ * a valid MAC only says which pair signed, not that the pair may call that pattern or name that role.
+ * With the legacy key every peer looks the same, so those limits only hold with pair keys.
  *
  * Keep this file identical in gateway/src/features/rabbitmq/, user/src/packages/helpers/,
  * tutor/src/packages/helpers/ and third/src/packages/helpers/.
@@ -60,11 +61,32 @@ export function rpcSecretFor(
   return key;
 }
 
-/** Every key `self` holds (all its pair keys plus the legacy key), for verifying incoming messages. */
+const SERVICES: readonly RpcService[] = ['gateway', 'user', 'tutor', 'third'];
+
+/** The key `self` accepts from each peer: the pair key, or the legacy key while that is unset. */
+export function rpcPeerKeys(
+  self: RpcService,
+  env: EnvLike = process.env,
+): { peer: RpcService; secret: string }[] {
+  return SERVICES.filter((peer) => peer !== self).flatMap((peer) => {
+    const secret = readKey(env, pairEnvName(self, peer)) ?? readKey(env, LEGACY_RPC_KEY_ENV);
+    return secret ? [{ peer, secret }] : [];
+  });
+}
+
+/** Keys `self` accepts from `peers` only. */
+export function rpcSecretsOfPeers(
+  self: RpcService,
+  peers: readonly RpcService[],
+  env: EnvLike = process.env,
+): string[] {
+  const keys = rpcPeerKeys(self, env).filter(({ peer }) => peers.includes(peer));
+  return [...new Set(keys.map(({ secret }) => secret))];
+}
+
+/** Every key `self` accepts, for verifying incoming messages. */
 export function rpcSecretsFor(self: RpcService, env: EnvLike = process.env): string[] {
-  const names = [...pairEnvNamesOf(self), LEGACY_RPC_KEY_ENV];
-  const keys = names.map((name) => readKey(env, name)).filter((key): key is string => !!key);
-  return [...new Set(keys)];
+  return [...new Set(rpcPeerKeys(self, env).map(({ secret }) => secret))];
 }
 
 /**
