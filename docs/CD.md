@@ -1,0 +1,45 @@
+# Deploy lên VPS khi có commit trên `develop` (user)
+
+- `ci.yaml`: push lên nhánh khác `develop` thì chạy typecheck, lint, test, build.
+- `cd.yaml` (`Deploy`): push lên `develop` thì build image, push `<dockerhub-username>/tutor-user` với tag version và `latest`, gắn git tag `vX.Y.Z`, rồi SSH vào VPS chạy `scripts/deploy.sh`.
+
+## Chuẩn bị (làm một lần)
+
+### VPS
+
+1. Có Docker Engine, Compose plugin và user deploy thuộc nhóm `docker`.
+2. Hạ tầng postgres/redis/rabbitmq (repo gateway) đang chạy, mạng `tutor-app` đã tồn tại.
+3. Tạo `~/tutor/user/docker.env` chứa biến môi trường của service. Workflow chỉ chép `docker-compose.yml` và `scripts/deploy.sh`.
+4. Repo Docker Hub riêng tư: chạy `docker login` bằng user deploy với token chỉ đọc.
+
+### GitHub (Settings → Secrets and variables → Actions)
+
+| Loại | Tên | Giá trị |
+|---|---|---|
+| Variable | `DOCKERHUB_USERNAME` | Tên tài khoản Docker Hub |
+| Secret | `DOCKERHUB_TOKEN` | Access token, quyền Read & Write |
+| Secret | `VPS_HOST`, `VPS_USER` | Địa chỉ và user deploy |
+| Secret | `VPS_PORT` | Cổng SSH, không khai thì dùng 22 |
+| Secret | `VPS_SSH_KEY` | Private key SSH của user deploy |
+| Secret | `VPS_KNOWN_HOSTS` | Kết quả `ssh-keyscan -p <cổng> <host>` |
+
+## Migration database
+
+`Deploy` **không** chạy migration. Nếu bản mới đổi schema, chạy `bun run db:migrate` (prisma migrate deploy) với database production trước khi merge vào `develop`.
+
+## Version
+
+`scripts/next-version.sh`: chưa có tag thì `1.0.0`, sau đó tăng dần (`1.0.9` → `1.1.0`). Chạy lại `Deploy` cho commit đã có tag thì giữ nguyên version.
+
+## Rollback
+
+```bash
+cd ~/tutor/user
+SERVICE_IMAGE=<dockerhub-username>/tutor-user:<version-cũ> bash scripts/deploy.sh
+```
+
+## Xem phiên bản đang chạy
+
+```bash
+docker compose --env-file docker.env exec -T user printenv APP_VERSION GIT_COMMIT
+```

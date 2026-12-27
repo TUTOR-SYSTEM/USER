@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  # develop chỉ chạy workflow "Deploy"; CI chạy khi push ở các nhánh còn lại
+  push:
+    branches-ignore: [develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+      - &install-node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - &install-bun
+        uses: oven-sh/setup-bun@v2
+      - &cache-node_modules
+        uses: actions/cache@v6
+        with:
+          path: node_modules
+          key: ${{ runner.os }}-node_modules-${{ hashFiles('bun.lock') }}
+      - &install
+        run: bun install --frozen-lockfile
+
+  typecheck:
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *install-node
+      - *install-bun
+      - *cache-node_modules
+      - *install
+      - run: bun run typecheck
+
+  lint:
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *install-node
+      - *install-bun
+      - *cache-node_modules
+      - *install
+      - run: bun run lint:check
+
+  test:
+    needs: setup
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+      - *install-node
+      - *install-bun
+      - *cache-node_modules
+      - *install
+      - run: bun run test:ci
+
+  build:
+    needs: [typecheck, lint, test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *install-node
+      - *install-bun
+      - *cache-node_modules
+      - *install
+      - run: bun run build
