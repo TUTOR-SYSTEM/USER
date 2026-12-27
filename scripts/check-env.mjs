@@ -12,7 +12,7 @@
  *
  * Nội dung kiểm tra (bám sát các điểm thực sự gây lỗi trong repo):
  *   - Nội suy của docker-compose.yml: REDIS_PASSWORD, RABBITMQ_USER/PASSWORD
- *   - main.ts: RPC_ACTOR_SECRET (>= 32 ký tự)
+ *   - main.ts: các khoá RPC_KEY_* (>= 32 ký tự)
  *   - getJwtTokensConfig(): JWT_ACCESS_SECRET (hoặc JWT_SECRET)
  *   - Prisma: DATABASE_URL, hoặc đủ bộ POSTGRES_* để dựng URL
  *   - Chỉ cảnh báo: CORS_ALLOWED_ORIGINS, THIRD_QUEUE, giá trị placeholder trong production
@@ -38,7 +38,6 @@ const REQUIRED = [
   ['REDIS_PASSWORD', 'docker-compose.yml dựng REDIS_URL từ biến này và Redis yêu cầu mật khẩu'],
   ['RABBITMQ_USER', 'docker-compose.yml nội suy biến này cho kết nối broker'],
   ['RABBITMQ_PASSWORD', 'docker-compose.yml nội suy biến này cho kết nối broker'],
-  ['RPC_ACTOR_SECRET', 'main.ts từ chối khởi động nếu thiếu secret chia sẻ >= 32 ký tự'],
 ];
 
 function parseArgs(argv) {
@@ -159,12 +158,14 @@ function main() {
   }
 
   // ── Kiểm tra định dạng/giá trị ───────────────────────────────────────────
-  const rpcActorSecret = get('RPC_ACTOR_SECRET');
-  if (rpcActorSecret && rpcActorSecret.length < MIN_SECRET_LENGTH) {
-    error(
-      'RPC_ACTOR_SECRET',
-      `quá ngắn (${rpcActorSecret.length} ký tự, cần >= ${MIN_SECRET_LENGTH})`,
-    );
+  // S-04: one key per service pair; RPC_ACTOR_SECRET only fills in for a pair whose key is unset.
+  for (const key of ['RPC_KEY_GATEWAY_USER', 'RPC_KEY_TUTOR_USER', 'RPC_KEY_THIRD_USER', 'RPC_ACTOR_SECRET']) {
+    const value = get(key);
+    if (value && value.length < MIN_SECRET_LENGTH) {
+      error(key, `quá ngắn (${value.length} ký tự, cần >= ${MIN_SECRET_LENGTH})`);
+    } else if (!value && key !== 'RPC_ACTOR_SECRET' && !get('RPC_ACTOR_SECRET')) {
+      error(key, 'đang thiếu (main.ts từ chối khởi động nếu không có khoá RPC)');
+    }
   }
   if (jwtAccessSecret && jwtAccessSecret.length < MIN_SECRET_LENGTH) {
     warn('JWT_ACCESS_SECRET', `ngắn hơn ${MIN_SECRET_LENGTH} ký tự — nên dùng secret dài hơn`);

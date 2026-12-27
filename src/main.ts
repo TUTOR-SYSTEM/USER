@@ -15,13 +15,14 @@ import { ResponseInterceptor } from '@packages/interceptor/response.interceptor'
 import { ErrorInterceptor } from '@packages/interceptor';
 import { HttpExceptionFilter, RpcExceptionFilter } from '@packages/filters';
 import { TraceContextInterceptor } from '@packages/interceptor';
-import { MicroserviceOptions, Transport } from '@nestjs/microservices';
+import { MicroserviceOptions } from '@nestjs/microservices';
 import { RmqProducer } from './features/rabbitmq/rmq.producer';
 import { RpcActorBindingInterceptor } from './features/rabbitmq/rpc-actor-binding.interceptor';
 import { RpcActorReplayInterceptor } from './features/rabbitmq/rpc-actor-replay.interceptor';
 import { RpcMustChangePasswordInterceptor } from './features/rabbitmq/rpc-must-change-password.interceptor';
 import { PrismaService } from './database/database.module';
 import { assertRpcKeys } from '@packages/helpers/rpc-keys.helper';
+import { rmqServer } from './features/rabbitmq/rmq-exchange';
 
 /** Accepts comma-separated origins and the older JSON-ish `['a','b']` value. */
 function resolveCorsOrigins(raw: string): string[] {
@@ -60,15 +61,15 @@ async function bootstrap() {
   // fallback keeps handling errors instead). Deferring means listener registration happens
   // inside `startAllMicroservices()` → `listen()`, after our filter is already in place.
   const rmqMicroservice = app.connectMicroservice<MicroserviceOptions>(
-    {
-      transport: Transport.RMQ,
-      options: {
+    rmqServer(
+      {
         urls: [rabbitMqUrlOrLocalDefault()],
         queue: process.env.USER_QUEUE ?? 'user_queue',
         queueOptions: { durable: true },
         prefetchCount: 10,
       },
-    },
+      ['gateway', 'tutor'],
+    ),
     { deferInitialization: true },
   );
   // Global for this microservice only — every @MessagePattern handler gets it for free, no

@@ -1,0 +1,182 @@
+name: Deploy
+
+on:
+  # Chạy khi có commit mới trên develop (tức là sau khi merge PR)
+  push:
+    branches: [develop]
+  # Chạy tay ở tab Actions
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  DEPLOY_SHA: ${{ github.sha }}
+  IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/tutor-user
+
+jobs:
+  docker:
+    # Chặn chạy tay từ nhánh khác
+    if: github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write # để push git tag version
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Kiểm tra cấu hình
+        id: config
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          # Chỉ in tên biến, không bao giờ in giá trị
+          missing=0
+          check() {
+            local kind="$1" name
+            shift
+            for name in "$@"; do
+              if [ -n "${!name}" ]; then
+                echo "OK     $kind $name"
+              else
+                echo "::error title=Thiếu cấu hình::Chưa khai $kind $name (Settings → Secrets and variables → Actions)"
+                missing=$((missing + 1))
+              fi
+            done
+          }
+          check variable DOCKERHUB_USERNAME
+          check secret DOCKERHUB_TOKEN VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS
+          if [ "$missing" -gt 0 ]; then
+            echo "::error::Thiếu $missing biến cấu hình, dừng trước khi build."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        id: checkout
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          fetch-depth: 0 # cần toàn bộ tag để tính version
+
+      - name: Tính version
+        id: version
+        run: |
+          version=$(bash scripts/next-version.sh)
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "### Version \`$version\` (commit $DEPLOY_SHA)" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: docker/setup-buildx-action@v4
+        id: buildx
+
+      - uses: docker/login-action@v4
+        id: dockerhub_login
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v7
+        id: build_push
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.APP_VERSION }}
+            ${{ env.IMAGE }}:latest
+          build-args: |
+            APP_VERSION=${{ env.APP_VERSION }}
+            GIT_COMMIT=${{ env.DEPLOY_SHA }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Chỉ tạo tag khi image đã push xong
+      - name: Gắn git tag version
+        id: git_tag
+        run: |
+          if git rev-parse -q --verify "refs/tags/v$APP_VERSION" >/dev/null; then
+            echo "Tag v$APP_VERSION đã có."
+          else
+            git tag "v$APP_VERSION" "$DEPLOY_SHA"
+            git push origin "v$APP_VERSION"
+          fi
+
+      - name: Báo bước lỗi
+        if: failure()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          failed=$(jq -r '[to_entries[] | select(.value.outcome == "failure") | .key] | join(", ")' <<<"$STEPS")
+          echo "::error title=Deploy thất bại::Job $GITHUB_JOB lỗi ở bước: ${failed:-không xác định}. Commit $DEPLOY_SHA"
+          echo "### ❌ Job \`$GITHUB_JOB\` lỗi ở bước: ${failed:-không xác định} (commit $DEPLOY_SHA)" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    needs: docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        id: checkout_deploy_files
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+
+      - name: Cấu hình SSH
+        id: ssh_setup
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # VPS không cần quyền đọc repo: chỉ chép đúng 2 file cần để chạy
+      - name: Chép file lên VPS
+        id: copy_files
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          tar -czf - docker-compose.yml scripts/deploy.sh |
+            ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
+              'mkdir -p ~/tutor/user && tar -xzf - -C ~/tutor/user'
+
+      - name: Deploy
+        id: remote_deploy
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          APP_VERSION: ${{ needs.docker.outputs.version }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+        run: |
+          rc=0
+          ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes -o ConnectTimeout=15 \
+            "$VPS_USER@$VPS_HOST" "bash -s -- $IMAGE:$APP_VERSION" <<'REMOTE' || rc=$?
+          set -Eeuo pipefail
+          step="chuyển vào thư mục repo"
+          trap 'echo "::error title=Lỗi trên VPS::Lỗi ở bước: $step"' ERR
+          cd ~/tutor/user
+          step="chạy scripts/deploy.sh"
+          CI_LOG=1 SERVICE_IMAGE="$1" bash scripts/deploy.sh
+          REMOTE
+          if [ "$rc" -eq 255 ]; then
+            echo "::error title=Lỗi SSH::Không kết nối được VPS. Kiểm tra VPS_HOST, VPS_PORT, VPS_USER, VPS_SSH_KEY, VPS_KNOWN_HOSTS."
+          fi
+          exit "$rc"
+
+      - name: Báo bước lỗi
+        if: failure()
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          failed=$(jq -r '[to_entries[] | select(.value.outcome == "failure") | .key] | join(", ")' <<<"$STEPS")
+          echo "::error title=Deploy thất bại::Job $GITHUB_JOB lỗi ở bước: ${failed:-không xác định}. Commit $DEPLOY_SHA"
+          echo "### ❌ Job \`$GITHUB_JOB\` lỗi ở bước: ${failed:-không xác định} (commit $DEPLOY_SHA)" >> "$GITHUB_STEP_SUMMARY"

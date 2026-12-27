@@ -30,6 +30,7 @@ module.exports = {
   coverageDirectory: './coverage',
   coverageProvider: 'v8',
   testEnvironment: 'node',
+  setupFilesAfterEnv: ['<rootDir>/test/support/jest.setup.ts'],
   moduleNameMapper: {
     // Prisma's generated client imports siblings with `.js` specifiers (nodenext style).
     '^(\\.{1,2}/.*)\\.js$': '$1',
