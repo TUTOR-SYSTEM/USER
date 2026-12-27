@@ -137,7 +137,7 @@ jobs:
           (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
 
-      # VPS không cần quyền đọc repo: chỉ chép đúng 2 file cần để chạy
+      # VPS không cần quyền đọc repo: chỉ chép đúng 3 file cần để chạy
       - name: Chép file lên VPS
         id: copy_files
         env:
@@ -145,7 +145,7 @@ jobs:
           VPS_USER: ${{ secrets.VPS_USER }}
           VPS_PORT: ${{ secrets.VPS_PORT }}
         run: |
-          tar -czf - docker-compose.yml scripts/deploy.sh |
+          tar -czf - docker-compose.yml scripts/deploy.sh scripts/check-env.mjs |
             ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
               'mkdir -p ~/tutor/user && tar -xzf - -C ~/tutor/user'
 

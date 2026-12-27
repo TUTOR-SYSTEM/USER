@@ -48,15 +48,29 @@ docker info >/dev/null 2>&1 || die "Không gọi được Docker (daemon tắt h
 [[ -f docker.env ]] || die "Thiếu $PWD/docker.env, tạo file này trên VPS trước."
 docker network inspect tutor-app >/dev/null 2>&1 || die "Chưa có mạng tutor-app, chạy hạ tầng trước."
 
+# Kiểm tra biến bắt buộc trước khi kéo image, để thiếu biến báo đúng tên thay vì lỗi nội suy của compose.
+# Dùng node trên host nếu có; không có thì chạy check-env trong image node (VPS chỉ cần Docker).
+log "Kiểm tra docker.env bằng check-env"
+[[ -f scripts/check-env.mjs ]] || die "Thiếu scripts/check-env.mjs, chạy lại workflow Deploy để chép file."
+if command -v node >/dev/null; then
+  node scripts/check-env.mjs docker.env || die "docker.env thiếu hoặc sai biến bắt buộc (xem danh sách ở trên)."
+else
+  docker run --rm -v "$PWD:/work" -w /work node:22-alpine \
+    node scripts/check-env.mjs docker.env || die "docker.env thiếu hoặc sai biến bắt buộc (xem danh sách ở trên)."
+fi
+
 log "Kéo image $SERVICE_IMAGE (lỗi quyền thì chạy docker login)"
 compose pull "$SERVICE"
+
+# Image đang chạy, để quay lại nếu bản mới không sẵn sàng
+previous="$(docker inspect --format '{{.Config.Image}}' "$(compose ps -q "$SERVICE" 2>/dev/null)" 2>/dev/null || true)"
 
 log "Chạy container mới"
 compose up -d --no-build "$SERVICE"
 
 log "Health check cổng $PORT trong container"
-# Có phản hồi HTTP (khác 5xx) là service đã lắng nghe
-check="fetch('http://127.0.0.1:$PORT/').then(r => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"
+# /health/ready chỉ trả 200 khi RabbitMQ listener đã chạy và database trả lời
+check="fetch('http://127.0.0.1:$PORT/health/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
 healthy=0
 for _ in $(seq 1 30); do
   if compose exec -T "$SERVICE" node -e "$check" >/dev/null 2>&1; then
@@ -66,8 +80,16 @@ for _ in $(seq 1 30); do
   sleep 2
 done
 if [[ "$healthy" != 1 ]]; then
-  compose logs --tail 50 "$SERVICE" || true
-  die "Service không trả lời, xem log container ở trên."
+  # Log CI là công khai (repo public): không in log ứng dụng ra đó
+  if [[ -z "${CI_LOG:-}" ]]; then
+    compose logs --tail 50 "$SERVICE" || true
+  fi
+  if [[ -n "$previous" && "$previous" != "$SERVICE_IMAGE" ]]; then
+    log "Quay lại image cũ $previous"
+    SERVICE_IMAGE="$previous" compose up -d --no-build "$SERVICE" || true
+    STEP="Health check"
+  fi
+  die "Service chưa sẵn sàng. Xem log trên VPS: docker compose --env-file docker.env logs $SERVICE"
 fi
 
 log "Phiên bản đang chạy"
