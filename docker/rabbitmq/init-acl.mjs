@@ -35,7 +35,7 @@ const SERVICES = [
   },
   {
     user: 'user_svc',
-    passwordEnv: 'RABBITMQ_USER_SERVICE_PASSWORD',
+    passwordEnv: 'RABBITMQ_USER_PASSWORD',
     configure: exact('user_queue', replyQueues('user')),
     write: exact('rpc.third', 'rpc.reply.gateway', 'rpc.reply.tutor', replyQueues('user')),
     read: exact('user_queue', 'rpc.reply.user', replyQueues('user')),

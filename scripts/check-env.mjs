@@ -11,7 +11,7 @@
  *   node scripts/check-env.mjs docker.env   (dùng tham số vị trí: Node tự bắt cờ --env-file)
  *
  * Nội dung kiểm tra (bám sát các điểm thực sự gây lỗi trong repo):
- *   - Nội suy của docker-compose.yml: REDIS_PASSWORD, RABBITMQ_USER_SERVICE_PASSWORD
+ *   - Nội suy của docker-compose.yml: REDIS_PASSWORD, RABBITMQ_USER_PASSWORD
  *   - main.ts: các khoá RPC_KEY_* (>= 32 ký tự)
  *   - getJwtTokensConfig(): JWT_ACCESS_SECRET (hoặc JWT_SECRET), JWT_REFRESH_SECRET
  *   - Prisma: DATABASE_URL, hoặc đủ bộ POSTGRES_* để dựng URL
@@ -36,7 +36,7 @@ const PLACEHOLDER_PATTERN = /replace-with|change[_-]?me|<[^>]+>|example\.com|you
 
 const REQUIRED = [
   ['REDIS_PASSWORD', 'docker-compose.yml dựng REDIS_URL từ biến này và Redis yêu cầu mật khẩu'],
-  ['RABBITMQ_USER_SERVICE_PASSWORD', 'docker-compose.yml bắt buộc biến này cho tài khoản user_svc'],
+  ['RABBITMQ_USER_PASSWORD', 'docker-compose.yml bắt buộc biến này cho tài khoản user_svc'],
   ['JWT_REFRESH_SECRET', 'jwt-sign.config.ts từ chối khởi động nếu thiếu secret ký refresh token'],
 ];
 

@@ -41,7 +41,7 @@ services:
       RABBITMQ_USER: user_svc
       # Publish through per-target exchanges; the account may not write to amq.default.
       RMQ_EXCHANGES: 'true'
-      RABBITMQ_PASSWORD: ${RABBITMQ_USER_SERVICE_PASSWORD:?set RABBITMQ_USER_SERVICE_PASSWORD}
+      RABBITMQ_PASSWORD: ${RABBITMQ_USER_PASSWORD:?set RABBITMQ_USER_PASSWORD}
       PORT: '4001'
       NODE_ENV: production
       # Session check (JWT -> third redis): fail closed unless explicitly opened.
