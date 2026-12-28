@@ -45,19 +45,18 @@ export SERVICE_IMAGE
 command -v docker >/dev/null || die "Chưa cài docker."
 docker compose version >/dev/null 2>&1 || die "Chưa cài docker compose plugin."
 docker info >/dev/null 2>&1 || die "Không gọi được Docker (daemon tắt hoặc user chưa thuộc nhóm docker)."
-log "Lấy docker.env từ ~/tutor trên VPS"
-# Nguồn mặc định là ~/tutor/docker.env; đặt DOCKER_ENV_SRC để lấy file khác.
+log "Chuẩn bị docker.env"
+# File docker.env đang có trong thư mục deploy được GIỮ NGUYÊN, không ghi đè.
+# Chỉ khi chưa có file nào thì chép một lần từ nguồn (mặc định ~/tutor/docker.env; đặt DOCKER_ENV_SRC để đổi).
 ENV_SRC="${DOCKER_ENV_SRC:-$HOME/tutor/docker.env}"
-if [[ -f "$ENV_SRC" ]]; then
-  if [[ "$(realpath -m "$ENV_SRC")" != "$(realpath -m docker.env)" ]]; then
-    install -m 600 "$ENV_SRC" docker.env
-  fi
-  echo "Đã lấy $ENV_SRC"
+if [[ -f docker.env ]]; then
+  echo "Giữ nguyên $PWD/docker.env (không ghi đè)."
+elif [[ -f "$ENV_SRC" ]]; then
+  install -m 600 "$ENV_SRC" docker.env
+  echo "Chưa có docker.env, đã chép một lần từ $ENV_SRC."
 else
-  echo "Không có $ENV_SRC, dùng docker.env đang có trong $PWD."
+  die "Thiếu $PWD/docker.env và không có nguồn $ENV_SRC, tạo file này trên VPS trước."
 fi
-
-[[ -f docker.env ]] || die "Thiếu $PWD/docker.env, tạo file này trên VPS trước."
 docker network inspect tutor-app >/dev/null 2>&1 || die "Chưa có mạng tutor-app, chạy hạ tầng trước."
 
 # Kiểm tra biến bắt buộc trước khi kéo image, để thiếu biến báo đúng tên thay vì lỗi nội suy của compose.
