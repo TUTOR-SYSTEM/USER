@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # --- BUILD: full deps (incl. dev) + compile TS ---
-FROM node:22-alpine AS builder
+FROM node:26-alpine AS builder
 COPY --from=oven/bun:1-alpine /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 # npm "Exit handler never called" / fetch failures are transient registry errors: retry the fetches.
@@ -19,7 +19,7 @@ COPY src ./src
 RUN POSTGRES_PASSWORD=build-placeholder npm run build && test -f dist/main.js
 
 # --- PROD DEPS: runtime-only node_modules ---
-FROM node:22-alpine AS prod-deps
+FROM node:26-alpine AS prod-deps
 COPY --from=oven/bun:1-alpine /usr/local/bin/bun /usr/local/bin/bun
 WORKDIR /app
 ENV npm_config_fetch_retries=5 \
@@ -30,7 +30,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
     bun install --frozen-lockfile --production --ignore-scripts
 
 # --- RUNTIME ---
-FROM node:22-alpine
+FROM node:26-alpine
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=4001 \
