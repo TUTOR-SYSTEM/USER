@@ -125,7 +125,7 @@ describe('RmqProducer', () => {
         () => producer.emit('auth.logout', {}),
       );
       const record = user.emit.mock.calls[0][1] as RmqRecord<unknown>;
-      const headers = record.options.headers as Record<string, string>;
+      const headers = record.options!.headers as Record<string, string>;
       expect(headers[CORRELATION_ID_HEADER]).toBe('corr-1');
       expect(headers[PARENT_TRACE_ID_HEADER]).toBe('parent-hop');
       expect(headers[TRACE_ID_HEADER]).toEqual(expect.any(String));
@@ -135,7 +135,7 @@ describe('RmqProducer', () => {
 
     it('generates a correlationId and empty parent when there is no request context', async () => {
       await producer.emit('auth.logout', {});
-      const headers = (user.emit.mock.calls[0][1] as RmqRecord<unknown>).options.headers as Record<
+      const headers = (user.emit.mock.calls[0][1] as RmqRecord<unknown>).options!.headers as Record<
         string,
         string
       >;
@@ -176,7 +176,7 @@ describe('RmqProducer', () => {
 
     it('maps a timeout to 504 with isTimeout set', async () => {
       user.send.mockReturnValue(NEVER);
-      const err = await producer
+      const err: any = await producer
         .send('user.getUserById', {}, 10, 0)
         .catch((e: unknown) => e as HttpException);
       expect(err).toBeInstanceOf(HttpException);
@@ -191,7 +191,7 @@ describe('RmqProducer', () => {
       user.send.mockReturnValue(
         throwError(() => ({ statusCode: HttpStatus.NOT_FOUND, message: 'User not found ...' })),
       );
-      const err = await producer
+      const err: any = await producer
         .send('user.getUserById', {}, 1000, 0)
         .catch((e: unknown) => e as HttpException);
       expect(err.getStatus()).toBe(HttpStatus.NOT_FOUND);
@@ -205,7 +205,7 @@ describe('RmqProducer', () => {
     it('turns a plain Error into a 500 with a generic message', async () => {
       const cause = new Error('connect ECONNREFUSED 10.0.0.5:5672');
       user.send.mockReturnValue(throwError(() => cause));
-      const err = await producer
+      const err: any = await producer
         .send('user.getUserById', {}, 1000, 0)
         .catch((e: unknown) => e as HttpException);
       expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -217,7 +217,7 @@ describe('RmqProducer', () => {
       user.send.mockReturnValue(
         throwError(() => ({ err: {}, url: 'amqp://svc:secret@broker:5672' })),
       );
-      const err = await producer
+      const err: any = await producer
         .send('user.getUserById', {}, 1000, 0)
         .catch((e: unknown) => e as HttpException);
       expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -228,7 +228,7 @@ describe('RmqProducer', () => {
     it('treats an error object without a string message as a transport failure (500, generic body)', async () => {
       // The status on a message-less payload is discarded, so a 502 becomes 500.
       user.send.mockReturnValue(throwError(() => ({ statusCode: 502 })));
-      const err = await producer
+      const err: any = await producer
         .send('user.getUserById', {}, 1000, 0)
         .catch((e: unknown) => e as HttpException);
       expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
@@ -296,7 +296,7 @@ describe('RmqProducer.send error payload shapes', () => {
       })),
     );
 
-    const err = await failWith();
+    const err: any = await failWith();
 
     expect(err.getStatus()).toBe(HttpStatus.BAD_REQUEST);
     expect(err.getResponse()).toMatchObject({ message: ['name is required', 'email is invalid'] });
@@ -308,7 +308,7 @@ describe('RmqProducer.send error payload shapes', () => {
   it('defaults to 500 when the responder error has a message but no statusCode', async () => {
     user.send.mockReturnValue(throwError(() => ({ message: 'no status here' })));
 
-    const err = await failWith();
+    const err: any = await failWith();
 
     expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
     expect(err.getResponse()).toMatchObject({ message: 'no status here' });
@@ -317,7 +317,7 @@ describe('RmqProducer.send error payload shapes', () => {
   it('answers a non-Error primitive rejection with the generic message', async () => {
     user.send.mockReturnValue(throwError(() => 'plain string failure'));
 
-    const err = await failWith();
+    const err: any = await failWith();
 
     expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
     expect(err.getResponse()).toMatchObject({ message: RMQ_INTERNAL_ERROR_MESSAGE });
@@ -326,7 +326,7 @@ describe('RmqProducer.send error payload shapes', () => {
   it('answers a null rejection with the generic message instead of crashing', async () => {
     user.send.mockReturnValue(throwError(() => null));
 
-    const err = await failWith();
+    const err: any = await failWith();
 
     expect(err.getStatus()).toBe(HttpStatus.INTERNAL_SERVER_ERROR);
     expect(err.getResponse()).toMatchObject({ message: RMQ_INTERNAL_ERROR_MESSAGE });
@@ -342,7 +342,7 @@ describe('RmqProducer.send error payload shapes', () => {
       })),
     );
 
-    const err = await failWith();
+    const err: any = await failWith();
 
     expect(err.getStatus()).toBe(HttpStatus.UNPROCESSABLE_ENTITY);
     expect(err.getResponse()).toMatchObject({

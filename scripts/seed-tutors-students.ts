@@ -244,7 +244,7 @@ async function main(): Promise<void> {
     console.log(`Created [STUDENT]: ${email} (tutorId: ${tutorId})`);
   }
 
-  console.log(`\nShared password: ${password}`);
+  console.log('\nShared password: the value of SEED_PASSWORD');
   await db.$disconnect();
 }
 

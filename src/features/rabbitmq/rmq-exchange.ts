@@ -86,12 +86,20 @@ export class ExchangeClientRMQ extends ClientRMQ {
     const ready = super.createChannel();
     const exchange = requestExchange(this.queue);
     publishThroughExchange(this.channel, () => exchange);
+    // A failed setup is emitted as `error`; unhandled it would stop the process.
+    (this.channel as unknown as { on?: (e: string, cb: (err: Error) => void) => void }).on?.(
+      'error',
+      (error) => logger.error(`RabbitMQ channel error: ${error.message}`),
+    );
     return ready;
   }
 
   override async consumeChannel(channel: Parameters<ClientRMQ['consumeChannel']>[0]) {
     const reply = channel as unknown as ReplyChannel;
     const service = this.replyQueue.split('.')[1];
+    // A new name on every channel setup: after a half-open drop the broker can still hold the old
+    // exclusive queue (405 RESOURCE_LOCKED).
+    this.replyQueue = `reply.${service}.${randomUUID()}`;
     await reply.assertQueue(this.replyQueue, {
       exclusive: true,
       autoDelete: true,

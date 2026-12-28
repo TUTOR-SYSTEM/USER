@@ -1,11 +1,13 @@
 import {
   CallHandler,
+  ConflictException,
   ExecutionContext,
   HttpException,
   Injectable,
   InternalServerErrorException,
   Logger,
   NestInterceptor,
+  UnprocessableEntityException,
 } from '@nestjs/common';
 import { catchError, Observable, throwError } from 'rxjs';
 
@@ -59,7 +61,15 @@ export class ErrorInterceptor implements NestInterceptor {
         this.logger.error(originalMessage, originalStack);
 
         const clientMessage = this.resolveClientMessage(error);
-        const exception = new InternalServerErrorException(clientMessage);
+        const code = (error as { code?: string } | null)?.code;
+        // A concurrent write can pass a pre-check and hit the unique index; an over-long value is
+        // also the caller's mistake.
+        const exception =
+          code === 'P2002' || code === '23505'
+            ? new ConflictException(clientMessage)
+            : code === 'P2000' || code === '22001'
+              ? new UnprocessableEntityException('Value too long')
+              : new InternalServerErrorException(clientMessage);
         if (originalStack) exception.stack = originalStack;
 
         return throwError(() => exception);

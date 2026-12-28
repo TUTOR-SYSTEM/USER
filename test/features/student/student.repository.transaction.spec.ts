@@ -45,7 +45,7 @@ describe('StudentRepository transactions', () => {
 
   it('writes a new parent and its student in one transaction, parent first', async () => {
     const { db, repo } = build();
-    await repo.createStudentWithNewParent(parent, student);
+    await repo.createStudentWithNewParent(parent as never, student as never);
     expect(db.$transaction).toHaveBeenCalledTimes(1);
     const ops = db.$transaction.mock.calls[0][0] as { args: { data: { role: string } } }[];
     expect(ops.map((o) => o.args.data.role)).toEqual(['PARENT', 'STUDENT']);
@@ -53,7 +53,10 @@ describe('StudentRepository transactions', () => {
 
   it('creates a parent and links an existing student in one transaction', async () => {
     const { db, repo } = build();
-    const result = await repo.createParentAndLinkStudent({ studentId: 's1', parent });
+    const result = await repo.createParentAndLinkStudent({
+      studentId: 's1',
+      parent: parent as never,
+    });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
     expect(db.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: 's1', role: 'STUDENT' } }),
@@ -66,7 +69,7 @@ describe('StudentRepository transactions', () => {
     await repo.applyStudentUpdate({
       studentId: 's1',
       studentData: { firstName: 'X' },
-      newParent: parent,
+      newParent: parent as never,
     });
     expect(db.$transaction).toHaveBeenCalledTimes(1);
     const ops = db.$transaction.mock.calls[0][0] as { args: { data: Record<string, unknown> } }[];

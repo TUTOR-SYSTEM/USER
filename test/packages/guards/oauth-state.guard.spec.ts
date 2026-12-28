@@ -30,21 +30,27 @@ describe('OAuth state guards', () => {
       const res = makeRes();
       const guard = new GoogleOAuthStartGuard();
 
-      const options = guard.getAuthenticateOptions(makeContext({}, res) as ExecutionContext);
+      const options = (guard as any).getAuthenticateOptions(
+        makeContext({}, res) as ExecutionContext,
+      );
 
       const state = (options as { state: string }).state;
       expect(state).toMatch(/^[0-9a-f]{64}$/);
       expect(res.cookie).toHaveBeenCalledWith(
         'oauth_state_google',
         state,
-        expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/api/auth' }),
+        expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/auth' }),
       );
     });
 
     it('issues a different state on every start', () => {
       const guard = new FacebookOAuthStartGuard();
-      const first = guard.getAuthenticateOptions(makeContext({}, makeRes()) as ExecutionContext);
-      const second = guard.getAuthenticateOptions(makeContext({}, makeRes()) as ExecutionContext);
+      const first = (guard as any).getAuthenticateOptions(
+        makeContext({}, makeRes()) as ExecutionContext,
+      );
+      const second = (guard as any).getAuthenticateOptions(
+        makeContext({}, makeRes()) as ExecutionContext,
+      );
 
       expect((first as { state: string }).state).not.toBe((second as { state: string }).state);
     });
@@ -59,7 +65,7 @@ describe('OAuth state guards', () => {
       await expect(guard.canActivate(makeContext(req, res) as ExecutionContext)).rejects.toThrow(
         UnauthorizedException,
       );
-      expect(res.clearCookie).toHaveBeenCalledWith('oauth_state_google', { path: '/api/auth' });
+      expect(res.clearCookie).toHaveBeenCalledWith('oauth_state_google', { path: '/auth' });
     });
 
     it('rejects a callback whose state does not match the cookie', async () => {
@@ -98,7 +104,7 @@ describe('OAuth state guards', () => {
     it('hands off to Passport when the state matches the cookie', async () => {
       const passport = jest
         .spyOn(passportCanActivate() as { canActivate: () => unknown }, 'canActivate')
-        .mockResolvedValue(true);
+        .mockResolvedValue(true as never);
       const req = {
         headers: { cookie: 'theme=dark; oauth_state_google=match-value; other=1' },
         query: { state: 'match-value' },

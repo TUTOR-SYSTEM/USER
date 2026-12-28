@@ -49,7 +49,12 @@ describe('UserService email verification', () => {
       emit: jest.fn().mockResolvedValue(undefined),
       send: jest.fn().mockResolvedValue({ count: 0 }),
     };
-    service = new UserService(repo as unknown as UserRepository, rmq as unknown as RmqProducer);
+    service = new UserService(
+      repo as unknown as UserRepository,
+      rmq as unknown as RmqProducer,
+      {} as never,
+      {} as never,
+    );
   });
 
   afterEach(() => {

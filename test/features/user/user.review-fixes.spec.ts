@@ -41,7 +41,7 @@ describe('UserService review fixes', () => {
       update: jest.fn(async (_id: string, data: Record<string, unknown>) => row(data)),
       countActiveAdmins: jest.fn().mockResolvedValue(2),
     };
-    rmq = { send: jest.fn().mockResolvedValue({ deleted: 0 }), emit: jest.fn() };
+    rmq = { send: jest.fn().mockResolvedValue({ deleted: 0, count: 1 }), emit: jest.fn() };
     const secrets: Record<string, string> = {
       JWT_ACCESS_SECRET: 'access-test-secret',
       JWT_REFRESH_SECRET: 'refresh-test-secret',

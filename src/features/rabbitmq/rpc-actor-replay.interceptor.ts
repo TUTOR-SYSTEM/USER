@@ -49,12 +49,15 @@ export class RpcActorReplayInterceptor implements NestInterceptor {
       'redis.incr',
       {
         key: `rpc-actor-replay:${actorSig}`,
-        windowSeconds: Math.ceil(RPC_ACTOR_MAX_AGE_MS / 1000),
+        // A signature is accepted within ± max age of its timestamp, so under clock skew it stays
+        // valid for up to twice that after its first use.
+        windowSeconds: Math.ceil((2 * RPC_ACTOR_MAX_AGE_MS) / 1000) + 60,
       },
       REPLAY_COUNTER_TIMEOUT_MS,
       0,
     );
-    if (count > 1) {
+    // A missing count is unknown, not zero: fail closed.
+    if (!Number.isFinite(count) || count > 1) {
       throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
     }
   }

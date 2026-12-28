@@ -21,6 +21,18 @@ services:
       args:
         GIT_COMMIT: ${USER_GIT_COMMIT:-unknown}
     restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: ['no-new-privileges:true']
+    mem_limit: ${USER_MEM_LIMIT:-512m}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:4001/health/ready').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 30s
+      timeout: 5s
+      start_period: 40s
     env_file: ./docker.env
     environment:
       <<: *infra-env

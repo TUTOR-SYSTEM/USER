@@ -1,6 +1,7 @@
 import { ERROR_MESSAGES } from 'src/data/constants';
 import { z } from 'zod';
 import { BCRYPT_MAX_BYTES } from '../auth/password.schema';
+import { userCodeSchema } from '../auth/user-code.schema';
 
 /** Mật khẩu do gia sư/admin đặt: 8–100 ký tự, đủ chữ thường, chữ hoa, số, ký tự đặc biệt (khớp auth). */
 export const studentPasswordSchema = z
@@ -17,7 +18,7 @@ export const studentPasswordSchema = z
   .regex(/[^A-Za-z0-9]/, { message: ERROR_MESSAGES.AUTH_PASSWORD_SPECIAL });
 
 export const createStudentSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Invalid email').optional(),
+  email: z.string().trim().toLowerCase().email('Invalid email').max(254).optional(),
   // Tùy chọn: không gửi thì BE sinh mật khẩu ngẫu nhiên (không trả về).
   password: studentPasswordSchema.optional(),
   // Mật khẩu cho phụ huynh MỚI được tạo cùng học sinh (không áp dụng khi liên kết parentId có sẵn).
@@ -27,11 +28,7 @@ export const createStudentSchema = z.object({
     .min(1, { message: 'Student name must be 1 character ...' })
     .max(255, { message: 'Student name must not over 255 character ...' }),
   // `users.userCode` is VarChar(6): a longer value would fail inside Postgres (500).
-  userCode: z
-    .string()
-    .min(1, 'Code is required')
-    .max(6, 'Code must be at most 6 characters')
-    .optional(),
+  userCode: userCodeSchema.optional(),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
   studentPhone: z.string().max(20).optional(),
   school: z.string().max(255).optional(),
@@ -45,7 +42,7 @@ export const createStudentSchema = z.object({
   // Giới tính phụ huynh; quan hệ được suy ra (MALE → FATHER, FEMALE → MOTHER, OTHER → GUARDIAN). Không gửi thì suy giới tính từ parentRelationship.
   parentGender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
   parentPhone: z.string().max(20).optional(),
-  parentEmail: z.string().trim().toLowerCase().email('Invalid parent email').optional(),
+  parentEmail: z.string().trim().toLowerCase().email('Invalid parent email').max(254).optional(),
   // Gia sư quản lý. Bắt buộc khi ADMIN tạo; TUTOR thì luôn là chính mình (service quyết định).
   tutorId: z.string().uuid({ message: 'Tutor id must be uuid' }).optional(),
 });
@@ -70,7 +67,7 @@ export const updateStudentSchema = z.object({
   parentLastName: z.string().trim().min(1).max(255).optional(),
   parentFirstName: z.string().trim().min(1).max(255).optional(),
   parentPhone: z.string().max(20).optional(),
-  parentEmail: z.string().trim().toLowerCase().email('Invalid parent email').optional(),
+  parentEmail: z.string().trim().toLowerCase().email('Invalid parent email').max(254).optional(),
   parentRelationship: z.enum(['FATHER', 'MOTHER', 'GUARDIAN']).optional(),
   // Giới tính quyết định parentRelationship; null để xóa giới tính (quan hệ giữ nguyên).
   parentGender: z.enum(['MALE', 'FEMALE', 'OTHER']).nullable().optional(),

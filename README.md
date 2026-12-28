@@ -15,8 +15,7 @@ cp .env.example .env
 # 3. Install dependencies
 npm install
 
-# 4. Apply database migrations
-bun run db:migrate
+# 4. The shared database is migrated from ../gateway; `bun run db:migrate` is for an empty database only
 
 # 5. Start dev server (--watch, port :4001)
 bun run start:dev
@@ -75,7 +74,6 @@ src/
 | `npm run format:check` | Prettier check |
 | `npm test` | Jest unit tests |
 | `npm run test:cov` | Jest with coverage |
-| `npm run test:e2e` | Jest e2e tests |
 | `bun run db:generate` | Generate the Prisma client (`prisma/schema.prisma` → `src/generated/prisma`) |
 | `bun run db:migrate` | Apply pending migrations |
 | `bun run db:push` | Push schema directly (dev) |

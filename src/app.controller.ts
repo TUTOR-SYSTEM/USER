@@ -1,4 +1,12 @@
-import { BadRequestException, Controller, Get, Logger } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
+import { Public } from '@packages/decorators';
+import { RmqListenerState } from './features/rabbitmq/rmq-listener-state';
 import { ApiTags, ApiOperation, ApiResponse as SwaggerResponse } from '@nestjs/swagger';
 import { AppService } from './app.service';
 import { EventPattern, MessagePattern, Payload } from '@nestjs/microservices';
@@ -30,6 +38,19 @@ export class AppController {
   })
   getHello(): string {
     return this.appService.getHello();
+  }
+
+  /** Readiness for deploys: 503 until the RPC listener is consuming and the database answers. */
+  @Get('health/ready')
+  @Public()
+  async ready(): Promise<{ status: 'ok' }> {
+    if (!RmqListenerState.bound) throw new ServiceUnavailableException('rabbitmq not ready');
+    try {
+      await this.db.$queryRaw`SELECT 1`;
+    } catch {
+      throw new ServiceUnavailableException('database not ready');
+    }
+    return { status: 'ok' };
   }
 
   @EventPattern('kafka.emit')

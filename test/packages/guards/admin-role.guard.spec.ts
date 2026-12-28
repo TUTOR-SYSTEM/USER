@@ -11,6 +11,7 @@ describe('AdminRoleGuard', () => {
     }) as unknown as ExecutionContext;
 
   const userWithRole = (role: JwtGuardUser['role']): JwtGuardUser => ({
+    sid: 'sid-1',
     id: '11111111-1111-4111-8111-111111111111',
     email: 'u@example.com',
     typ: 'access',

@@ -1,6 +1,6 @@
 # Báo cáo bug: user (identity/admin service)
 
-Cập nhật gần nhất: 2026-12-05 (đợt review mới F-22…F-45 ở cuối file; bảng F-01…F-21 giữ nguyên lịch sử 2026-11-28).
+Cập nhật gần nhất: 2026-12-27 (đợt review mới ở cuối file, phần lớn đã sửa; các đợt trước giữ nguyên lịch sử).
 Trạng thái: **Đã fix** = xong; **Fix một phần** = còn việc; **Chưa xong** = chưa sửa; **Việc deploy** = cần làm khi triển khai.
 
 | ID | Mức độ | Loại | Vấn đề | Trạng thái | Còn cần làm |
@@ -85,3 +85,521 @@ Bảng giữ **đúng 8 cột**. Mở [report.html](report.html) để xem bản
 
 **Kết luận:** 23/24 case đã sửa hoàn toàn và kiểm chứng cục bộ; F-41 đã sửa phần cấu hình, còn OAuth route trùng gateway (hygiene, không chặn deploy).
 
+---
+
+## Đợt review 2026-12-27
+
+- **Phạm vi:** auth/session, user/admin/student/tutor-link, RPC/RabbitMQ/bootstrap, hạ tầng/CI/dependency. HEAD `e0b8690`, 4 subagent review song song.
+- **Tính chất:** review rồi sửa. Phần lớn là đọc mã tĩnh; không mục nào chạy với DB, Redis hay RabbitMQ thật.
+- **Tổng:** 58 mục: High 3, Medium 20, Low 29, Info 6 (Security 32, Bug 26).
+- **Lưu ý:** repo GitHub đang public; đợt này chứa lỗ hổng chưa vá, đừng push khi chưa sửa xong.
+- **Cập nhật sửa lỗi 2026-12-27:** 42 đã fix, 13 fix một phần, 3 chưa sửa. Chưa commit. Sau khi sửa: user `typecheck` (cả test), lint, format, build sạch; 917 pass, 2 skip; `bun audit --prod` 0 lỗ hổng; đã boot thử với DB/RabbitMQ local. Kết quả ở bảng dưới là trạng thái trước khi sửa.
+
+### Kết quả chạy kiểm chứng
+
+| Kiểm tra | Kết quả |
+|---|---|
+| `tsc --noEmit` (chỉ `src`) | 0 lỗi |
+| `lint:check` | 0 lỗi (bỏ qua spec) |
+| Jest | 65/65 suite; 913 pass, 2 skip, 0 fail |
+| `bun audit` | 2 high, 4 moderate (toolchain dev); `--prod`: 0 |
+| `tsc` trên `src` + `test` | 53 lỗi |
+| `tsc` trên `src` + `scripts` | 14 lỗi |
+
+### Tổng hợp
+
+| ID | Mức độ | Loại | Vấn đề | Trạng thái |
+|---|---|---|---|---|
+| R-01 | High | Security | `actorSig` dạng mảng byte vượt qua binding, chống replay và giới hạn khoá tutor | Đã fix |
+| U-01 | High | Security | `student.update` với body rỗng trả về hash mật khẩu của phụ huynh | Đã fix |
+| D-01 | High | Security | Deploy production không chạy typecheck/lint/test (hồi quy F-32) | Fix một phần |
+| M1 | Medium | Security | Login đang chạy có thể sống sót qua đổi/reset mật khẩu | Đã fix |
+| M2 | Medium | Security | Pre-hijack: chủ email bấm link xác minh thì kẻ đăng ký trước vẫn giữ mật khẩu | Chưa sửa |
+| M3 | Medium | Security | Chặn "quên mật khẩu" của người khác không cần đăng nhập | Đã fix |
+| M4 | Medium | Bug | Gateway không có route gửi lại mail xác minh, UI nhận 404 | Đã fix |
+| M5 | Medium | Bug | Đăng nhập Google vào tài khoản có mật khẩu tạm bị kẹt ở màn đổi mật khẩu | Đã fix |
+| M6 | Medium | Security | Mọi tài khoản Google lần đầu đăng nhập đều thành TUTOR | Chưa sửa |
+| U-02 | Medium | Security | Đổi email: revoke lỗi thì retry báo thành công nhưng không revoke (F-11 chưa trọn) | Đã fix |
+| U-03 | Medium | Security | TUTOR dò được email đã có tài khoản mà không tốn ngân sách kiểm tra | Đã fix |
+| U-04 | Medium | Bug | Xoá gia sư cascade xoá toàn bộ lớp và dữ liệu liên quan | Fix một phần |
+| U-05 | Medium | Bug | `updateUserByAdmin` bỏ qua ràng buộc khi đổi role hoặc `tutorId` | Đã fix |
+| R-02 | Medium | Bug | Consumer auto-ack làm `prefetchCount: 10` vô tác dụng | Đã fix |
+| R-03 | Medium | Bug | `RmqProducer.send` retry cả lỗi 4xx và gửi mail | Fix một phần |
+| R-04 | Medium | Security | Mật khẩu RabbitMQ bị ghi plaintext vào log khi broker lỗi | Đã fix |
+| D-02 | Medium | Security | Log container production có thể bị in ra log GitHub Actions công khai | Đã fix |
+| D-03 | Medium | Bug | Health check báo thành công dù RabbitMQ listener chết; không rollback | Đã fix |
+| D-04 | Medium | Bug | Sai tên biến CORS/TRUST_PROXY; fallback `CORS_ORIGIN` bị vô hiệu (hồi quy F-44) | Fix một phần |
+| D-05 | Medium | Security | Khoá RPC mẫu công khai vượt qua mọi kiểm tra | Đã fix |
+| D-06 | Medium | Bug | `recreate-db.ts` xoá bảng ở một DB nhưng tạo lại schema ở DB khác | Đã fix |
+| D-07 | Medium | Bug | `db:migrate` nhắm sai DB và có thể kẹt migration trên DB dùng chung | Fix một phần |
+| D-08 | Medium | Security | Mật khẩu seed cũ và email thật nằm trong repo/lịch sử public (liên quan F-06) | Fix một phần |
+| L1 | Low | Security | Vẫn dò được email đã đăng ký (F-09 chưa kín) | Chưa sửa |
+| L2 | Low | Security | `resendVerifyEmail` lộ tài khoản qua thời gian phản hồi | Đã fix |
+| L3 | Low | Security | Hash cũ cost 10 so với dummy cost 12: lộ tài khoản cũ qua timing (chưa xác nhận) | Đã fix |
+| L4 | Low | Security | Session có thể sống lại nếu Redis lỗi đúng lúc refresh | Đã fix |
+| L5 | Low | Security | Đổi mật khẩu giữ nguyên `sid`, access token bị trộm còn dùng được tới 3 giờ | Đã fix |
+| L6 | Low | Bug | Đăng nhập Google tra theo email, không theo `googleId` | Fix một phần |
+| L7 | Low | Bug | OAuth/cookie qua HTTP của `user` không hoạt động (F-41 còn mở) | Fix một phần |
+| L9 | Low | Security | Facebook: tài khoản mới vẫn đánh dấu email đã xác minh (đang tắt) | Đã fix |
+| L11 | Low | Security | Link đặt mật khẩu phụ huynh còn hiệu lực sau khi mật khẩu đã đổi | Đã fix |
+| U-06 | Low | Security | Admin đổi email của chính mình không cần mật khẩu hiện tại | Đã fix |
+| U-07 | Low | Security | PARENT/ADMIN tạo qua `user.createUser` không bị buộc đổi mật khẩu | Đã fix |
+| U-08 | Low | Security | Chuyển gia sư nhưng gia sư cũ vẫn truy cập được phụ huynh | Đã fix |
+| U-09 | Low | Bug | `userCode` không chuẩn hoá, không unique (gộp L10) | Fix một phần |
+| U-10 | Low | Bug | Email giả `@no-email.local` còn lộ ở nhiều response (F-39 chưa trọn) | Đã fix |
+| U-11 | Low | Bug | Giới hạn độ dài schema không khớp cột, gây 500 | Đã fix |
+| U-12 | Low | Bug | Race trùng email/username trả 500 thay vì 409 | Đã fix |
+| U-13 | Low | Bug | Đếm liên kết rồi xoá không trong transaction (chưa tái hiện) | Đã fix |
+| R-05 | Low | Security | TTL chống replay ngắn hơn hạn chữ ký khi lệch đồng hồ | Đã fix |
+| R-08 | Low | Bug | `.env.example`/`check-env` không khớp mô hình exchange/ACL mới | Đã fix |
+| R-09 | Low | Bug | Reply queue exclusive tên cố định có thể gây crash khi reconnect (chưa xác nhận) | Đã fix |
+| D-09 | Low | Bug | `docker.env.example` thiếu biến; `check-env` báo hợp lệ khi compose vẫn lỗi (gộp R-06) | Đã fix |
+| D-10 | Low | Security | Actions và base image không ghim SHA/digest | Fix một phần |
+| D-11 | Low | Bug | Tag version image có thể bị ghi đè | Đã fix |
+| D-12 | Low | Bug | Test không được typecheck/lint: 53 lỗi TS (F-31 chưa trọn) | Đã fix |
+| D-13 | Low | Bug | 3 seed và `test:e2e` bị hỏng | Đã fix |
+| D-14 | Low | Security | Guard seed chỉ dựa `NODE_ENV`; script in mật khẩu chung | Đã fix |
+| D-15 | Low | Security | `bun audit`: 2 high, 4 moderate ở toolchain dev (`--prod` sạch) | Fix một phần |
+| D-16 | Low | Security | Container chưa hardening, nhận thừa secret | Fix một phần |
+| D-17 | Low | Security | `.gitignore` bỏ sót file env/khoá | Đã fix |
+| I1 | Info | Security | Một số bộ đếm chưa fail-closed khi thiếu `count` (F-18) | Đã fix |
+| I2 | Info | Bug | Email không giới hạn độ dài | Đã fix |
+| U-15 | Info | Security | HTTP/RPC/gateway lệch quyền ở vài chỗ | Đã fix |
+| U-16 | Info | Bug | Phân trang không ổn định khi trùng `createdAt` | Đã fix |
+| R-10 | Info | Security | System compose bật Swagger mặc định (liên quan F-35) | Đã fix |
+| D-18 | Info | Bug | Cấu hình và tài liệu lệch thực tế | Fix một phần |
+
+### Chi tiết
+
+#### R-01 (High, Security): `actorSig` dạng mảng byte vượt qua binding, chống replay và giới hạn khoá tutor
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `src/features/rabbitmq/rpc-actor-binding.interceptor.ts:29; rpc-actor-replay.interceptor.ts:33-39; src/packages/helpers/rpc-actor-signature.helper.ts:38-51; rpc-actor.helper.ts:52-58`
+- **Vấn đề:** Hai interceptor chỉ kiểm tra khi `typeof actorSig === "string"`, còn `verifyRpcActorSignature` gọi `Buffer.from` nên nhận cả mảng byte. HMAC vẫn khớp trong `splitRpcActor`. Ai có khoá ký của tutor (tutor bị chiếm) ký được actor ADMIN cho mọi pattern; gói tin gateway bị bắt cũng đổi được payload/pattern và gửi lại trong 5 phút.
+- **Cách sửa:** Bắt buộc `actorSig` là string hex 64 ký tự, kiểm tra kiểu mọi trường actor; binding interceptor trả 403 khi có trường actor mà chữ ký không phải string. Sửa cả bản copy ở gateway/tutor, thêm test.
+- **Kiểm chứng:** Subagent tái hiện bằng script (interceptor binding + splitRpcActor); đã đối chiếu lại mã
+
+#### U-01 (High, Security): `student.update` với body rỗng trả về hash mật khẩu của phụ huynh
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `src/features/student/student.service.ts:776-806; student.repository.ts:216-228`
+- **Vấn đề:** `findById` nạp `parent` không có `select`. Khi không có gì để ghi, `updated = student` và `omitPassword` chỉ xoá `password` cấp ngoài. TUTOR gửi `PUT` với `{}` cho học sinh của mình là nhận được bcrypt hash, `googleId` của phụ huynh.
+- **Cách sửa:** Dùng `select` không có password cho `parent`; trả response qua mapper whitelist; thêm test kiểm tra mọi cấp không có `password`.
+- **Kiểm chứng:** Subagent chạy PoC với repo mock; đã đối chiếu lại mã
+
+#### D-01 (High, Security): Deploy production không chạy typecheck/lint/test (hồi quy F-32)
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `.github/workflows/ci.yaml:3-6; cd.yaml:3-8, 120-121`
+- **Vấn đề:** `ci.yaml` loại nhánh `develop`, còn `cd.yaml` build rồi SSH deploy ngay. Theo subagent, `develop` cũng không có branch protection hay environment approval. Code hỏng hoặc push thẳng vào `develop` lên production mà không qua kiểm tra.
+- **Cách sửa:** Cho job deploy `needs` job test; bật branch protection; dùng `environment: production` có người duyệt.
+- **Kiểm chứng:** Đã đối chiếu trigger và repo public; branch protection chưa tự kiểm lại
+
+#### M1 (Medium, Security): Login đang chạy có thể sống sót qua đổi/reset mật khẩu
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `src/features/auth/auth.service.ts:384-389, 626-657; src/features/user/user.service.ts:474-478, 668-675; (cùng nhóm) admin.service.ts:86-126, student.service.ts:829-834`
+- **Vấn đề:** Revoke session trước rồi mới ghi hash mới; login không kiểm tra lại marker `revoked-all` như refresh. Request login bằng mật khẩu cũ chen vào khoảng đó giữ được session và refresh tiếp. Gộp cả U-14.
+- **Cách sửa:** Hash trước, revoke, ghi, revoke lần nữa; kiểm tra marker sau `issueTokens` ở login.
+
+#### M2 (Medium, Security): Pre-hijack: chủ email bấm link xác minh thì kẻ đăng ký trước vẫn giữ mật khẩu
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:470-472, 862-894`
+- **Vấn đề:** Xác minh email chỉ cần token. Sau đó đăng nhập Google đi nhánh đã xác minh, không reset mật khẩu; hai bên dùng chung tài khoản. Cần nạn nhân bấm link.
+- **Cách sửa:** Khi link Google lần đầu vào tài khoản có mật khẩu: yêu cầu mật khẩu hoặc reset và revoke.
+
+#### M3 (Medium, Security): Chặn "quên mật khẩu" của người khác không cần đăng nhập
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:682-685, 747, 824-842`
+- **Vấn đề:** Quota chỉ tính theo email. Vài request mỗi giờ từ một IP làm nạn nhân luôn nhận 429.
+- **Cách sửa:** Thêm quota theo (IP, email), giữ trần theo email cao hơn.
+
+#### M4 (Medium, Bug): Gateway không có route gửi lại mail xác minh, UI nhận 404
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.rpc.controller.ts (auth.resendVerifyEmail); ui/lib/services/auth.service.ts:48; gateway auth.controller.ts`
+- **Vấn đề:** UI gọi `POST /auth/resend-verify-email`, `user` có handler nhưng gateway không khai báo route.
+- **Cách sửa:** Thêm route public có throttle ở gateway; đồng thời gửi mail ở nền (xem L2).
+
+#### M5 (Medium, Bug): Đăng nhập Google vào tài khoản có mật khẩu tạm bị kẹt ở màn đổi mật khẩu
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:479-484, 342`
+- **Vấn đề:** DB đã xoá `mustChangePassword` nhưng object trả về còn cờ cũ. Trang đổi mật khẩu lại cần mật khẩu hiện tại, vừa bị thay bằng chuỗi ngẫu nhiên.
+- **Cách sửa:** Trả `mustChangePassword: false` hoặc đọc lại user từ DB.
+
+#### M6 (Medium, Security): Mọi tài khoản Google lần đầu đăng nhập đều thành TUTOR
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:487-498`
+- **Vấn đề:** Đăng ký công khai chỉ tạo STUDENT và comment ghi TUTOR do admin tạo, nhưng Google tạo TUTOR hoạt động ngay, có quyền tạo học sinh. Có thể là chủ ý.
+- **Cách sửa:** Cần chốt với product: mặc định STUDENT hoặc TUTOR chờ duyệt.
+
+#### U-02 (Medium, Security): Đổi email: revoke lỗi thì retry báo thành công nhưng không revoke (F-11 chưa trọn)
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `user.service.ts:844-867; admin.service.ts:343-370; student.service.ts:683-686, 802-804`
+- **Vấn đề:** Ghi DB trước, revoke sau, điều kiện là email khác DB. Lần 1 trả 503, retry thấy email trùng nên bỏ qua revoke; session của kẻ tấn công vẫn sống.
+- **Cách sửa:** Revoke trước khi ghi, hoặc luôn revoke khi request có `email`.
+- **Kiểm chứng:** Subagent chạy PoC cho UserService
+
+#### U-03 (Medium, Security): TUTOR dò được email đã có tài khoản mà không tốn ngân sách kiểm tra
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `student.service.ts:755-761, 234-236`
+- **Vấn đề:** Bộ đếm 60 lần/giờ không được gọi ở update cho học sinh chưa có phụ huynh và ở email học sinh khi create.
+- **Cách sửa:** Gọi bộ đếm trước mọi lần tra email do TUTOR cung cấp.
+- **Kiểm chứng:** Subagent chạy PoC cho nhánh update
+
+#### U-04 (Medium, Bug): Xoá gia sư cascade xoá toàn bộ lớp và dữ liệu liên quan
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `admin.service.ts:386-394; user.service.ts:623-636; FK ở gateway schema.ts:132-134`
+- **Vấn đề:** Guard chỉ đếm liên kết trong `users`; `classes.tutor_id` là `ON DELETE CASCADE`, kéo theo buổi học, học phí, điểm.
+- **Cách sửa:** Đếm cả `classes` và trả 409, hoặc chỉ deactivate; đổi FK sang RESTRICT.
+- **Kiểm chứng:** Đọc mã và migration, chưa chạy trên DB
+
+#### U-05 (Medium, Bug): `updateUserByAdmin` bỏ qua ràng buộc khi đổi role hoặc `tutorId`
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `user.service.ts:836-863`
+- **Vấn đề:** Hạ role gia sư đang có học sinh, hoặc chuyển học sinh đang học lớp của gia sư khác: tạo dữ liệu mà API khác cấm.
+- **Cách sửa:** Gom ràng buộc vào một chỗ và áp cho cả đường này.
+
+#### R-02 (Medium, Bug): Consumer auto-ack làm `prefetchCount: 10` vô tác dụng
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `src/main.ts:64-71`
+- **Vấn đề:** Không đặt `noAck: false` (Nest mặc định `true`): không có backpressure, mất message khi restart, vẫn ghi dữ liệu sau khi client đã nhận 504.
+- **Cách sửa:** Đặt `noAck: false` kèm ack interceptor; xử lý redelivery với replay guard trước.
+
+#### R-03 (Medium, Bug): `RmqProducer.send` retry cả lỗi 4xx và gửi mail
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `src/features/rabbitmq/rmq.producer.ts:187-263; account-mail.helper.ts:28,66,94`
+- **Vấn đề:** 429/422 vẫn bị gửi lại; mail chậm có thể gửi tới 3 lần (chưa tái hiện); admin nhận 504 dù tài khoản đã tạo.
+- **Cách sửa:** Đồng bộ logic của gateway; `maxRetries = 0` cho `email.*`; không chờ mail trong luồng trả lời.
+
+#### R-04 (Medium, Security): Mật khẩu RabbitMQ bị ghi plaintext vào log khi broker lỗi
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `rmq.producer.ts:125-131, 228-241`
+- **Vấn đề:** `JSON.stringify(error)` chứa `url` có `user:password`. Gateway đã có hàm che, `user` thì chưa.
+- **Cách sửa:** Dùng `redactConnectionSecrets` hoặc chỉ log `code`/`message`; đổi mật khẩu nếu log cũ đã ra ngoài.
+- **Kiểm chứng:** Subagent tái hiện với mật khẩu giả
+
+#### D-02 (Medium, Security): Log container production có thể bị in ra log GitHub Actions công khai
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `scripts/deploy.sh:68-71; cd.yaml:159-169`
+- **Vấn đề:** Health check lỗi thì in 50 dòng log app vào log Actions của repo public.
+- **Cách sửa:** Ghi log ra file trên VPS, không in ra CI.
+
+#### D-03 (Medium, Bug): Health check báo thành công dù RabbitMQ listener chết; không rollback
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `scripts/deploy.sh:54-71; src/main.ts:141-162`
+- **Vấn đề:** Mọi HTTP < 500 (kể cả 404) được coi là khoẻ, trong khi gateway chỉ gọi service này qua RPC. Gộp cả R-11.
+- **Cách sửa:** Thêm endpoint readiness kiểm RMQ + DB; giữ image cũ để rollback.
+
+#### D-04 (Medium, Bug): Sai tên biến CORS/TRUST_PROXY; fallback `CORS_ORIGIN` bị vô hiệu (hồi quy F-44)
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `docker-compose.yml:39; src/main.ts:49, 91-93; docker.env`
+- **Vấn đề:** `docker.env` dùng `CORS_ORIGINS`, `TRUST_PROXY_HOPS`; code đọc tên khác. Compose đặt chuỗi rỗng nên `??` không fallback. Gộp cả L8 và R-07.
+- **Cách sửa:** Thống nhất tên biến, dùng `||`.
+
+#### D-05 (Medium, Security): Khoá RPC mẫu công khai vượt qua mọi kiểm tra
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `.env.example; scripts/check-env.mjs:35, 162-195; rpc-keys.helper.ts`
+- **Vấn đề:** Placeholder đủ 32 ký tự nên được chấp nhận. Nếu quên đổi trên production, ai publish được vào broker ký được actor ADMIN.
+- **Cách sửa:** Để trống trong mẫu; từ chối placeholder và khoá trùng nhau khi production.
+
+#### D-06 (Medium, Bug): `recreate-db.ts` xoá bảng ở một DB nhưng tạo lại schema ở DB khác
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `scripts/recreate-db.ts:11-88; prisma.config.ts`
+- **Vấn đề:** DROP dùng `DATABASE_URL`, push dùng `POSTGRES_*`; xoá mọi bảng `public` gồm cả bảng của tutor/gateway.
+- **Cách sửa:** Dùng chung một URL, giới hạn host local, hoặc xoá script.
+- **Kiểm chứng:** Đọc mã, không chạy
+
+#### D-07 (Medium, Bug): `db:migrate` nhắm sai DB và có thể kẹt migration trên DB dùng chung
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `package.json; prisma.config.ts; docs/CD.md; prisma/migrations/20261122165511_init_user`
+- **Vấn đề:** Migrate bỏ qua `DATABASE_URL`; tài liệu mâu thuẫn về việc repo này có chạy migration; `CREATE TYPE/TABLE` sẽ lỗi "already exists".
+- **Cách sửa:** Chọn một nơi sở hữu migration; cập nhật docs/script.
+
+#### D-08 (Medium, Security): Mật khẩu seed cũ và email thật nằm trong repo/lịch sử public (liên quan F-06)
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `lịch sử scripts/seed-*.ts, .env.compose; scripts/seed-user.ts:10,17`
+- **Vấn đề:** Ai cũng đọc được email admin và mật khẩu seed cũ. Subagent so bằng regex với các file env hiện tại và không thấy giá trị nào còn dùng.
+- **Cách sửa:** Đổi mật khẩu mọi tài khoản từng seed ở môi trường công khai; đổi email sang `example.test`; bật secret scanning.
+
+#### L1 (Low, Security): Vẫn dò được email đã đăng ký (F-09 chưa kín)
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:384-388, 535-537, 626-638`
+- **Vấn đề:** Đăng ký rồi login ngay: thành công nghĩa là email mới.
+- **Cách sửa:** Chặn login khi chưa xác minh, hoặc chấp nhận rủi ro.
+
+#### L2 (Low, Security): `resendVerifyEmail` lộ tài khoản qua thời gian phản hồi
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:954-963`
+- **Vấn đề:** Chỉ nhánh có tài khoản chưa xác minh mới chờ gửi mail.
+- **Cách sửa:** Gửi mail ở nền.
+
+#### L3 (Low, Security): Hash cũ cost 10 so với dummy cost 12: lộ tài khoản cũ qua timing (chưa xác nhận)
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:324-325; hashingData.helper.ts:7`
+- **Vấn đề:** Phụ thuộc DB còn hash cũ.
+- **Cách sửa:** Rehash khi login thành công.
+
+#### L4 (Low, Security): Session có thể sống lại nếu Redis lỗi đúng lúc refresh
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:1111-1129`
+- **Vấn đề:** Khôi phục refresh hash cũ sau khi đã bị revoke.
+- **Cách sửa:** So marker với `iat` của token.
+
+#### L5 (Low, Security): Đổi mật khẩu giữ nguyên `sid`, access token bị trộm còn dùng được tới 3 giờ
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `user.service.ts:674-694`
+- **Vấn đề:** Token cũ cùng `sid` vẫn hợp lệ.
+- **Cách sửa:** Sinh `sid` mới.
+
+#### L6 (Low, Bug): Đăng nhập Google tra theo email, không theo `googleId`
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:455-463; schema.prisma:53-54`
+- **Vấn đề:** Đổi email làm tạo tài khoản TUTOR mới; có thể chặn Google login của người khác.
+- **Cách sửa:** Tra `googleId` trước; thêm unique index.
+
+#### L7 (Low, Bug): OAuth/cookie qua HTTP của `user` không hoạt động (F-41 còn mở)
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `oauth-state.guard.ts:16; refresh-cookie.helper.ts:8`
+- **Vấn đề:** Cookie path `/api/auth` nhưng route là `/auth`.
+- **Cách sửa:** Xoá controller OAuth trùng; sửa callback.
+
+#### L9 (Low, Security): Facebook: tài khoản mới vẫn đánh dấu email đã xác minh (đang tắt)
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:496-498`
+- **Vấn đề:** Rủi ro nếu bật lại Facebook.
+- **Cách sửa:** `emailVerified: Boolean(googleId)`.
+
+#### L11 (Low, Security): Link đặt mật khẩu phụ huynh còn hiệu lực sau khi mật khẩu đã đổi
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:905-942`
+- **Vấn đề:** Link cũ dùng được 7 ngày.
+- **Cách sửa:** Gắn dấu vân tay hash mật khẩu vào token.
+
+#### U-06 (Low, Security): Admin đổi email của chính mình không cần mật khẩu hiện tại
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `user.service.ts:486-545`
+- **Vấn đề:** Token admin bị lộ đổi được email rồi chiếm tài khoản.
+- **Cách sửa:** Gọi `assertCurrentPassword`.
+
+#### U-07 (Low, Security): PARENT/ADMIN tạo qua `user.createUser` không bị buộc đổi mật khẩu
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `user.service.ts:369`
+- **Vấn đề:** Mật khẩu gửi qua mail dùng được vô thời hạn.
+- **Cách sửa:** Bật `mustChangePassword` cho mọi role.
+
+#### U-08 (Low, Security): Chuyển gia sư nhưng gia sư cũ vẫn truy cập được phụ huynh
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `student.service.ts:429-432, 704-714; admin.service.ts:174-188`
+- **Vấn đề:** `parent.tutorId` không đổi.
+- **Cách sửa:** Cập nhật trong transaction chuyển gia sư.
+
+#### U-09 (Low, Bug): `userCode` không chuẩn hoá, không unique (gộp L10)
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `admin.service.ts:160-165, 353; schema.prisma:46`
+- **Vấn đề:** Mã ngắn/chữ thường không đăng nhập được; hai tài khoản trùng mã.
+- **Cách sửa:** Schema chung `trim/uppercase/length(6)` + unique index.
+
+#### U-10 (Low, Bug): Email giả `@no-email.local` còn lộ ở nhiều response (F-39 chưa trọn)
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `student.service.ts:78, 337, 806; admin.service.ts:154, 280, 323; user.service.ts:154, 238, 276`
+- **Vấn đề:** Hiển thị như email thật.
+- **Cách sửa:** Dùng `visibleEmail` ở mọi mapper.
+
+#### U-11 (Low, Bug): Giới hạn độ dài schema không khớp cột, gây 500
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `user.schema.ts (createUserSchema); admin.schema.ts (subjects)`
+- **Vấn đề:** username 100 so với VarChar(50).
+- **Cách sửa:** Thêm `.max()` khớp cột.
+
+#### U-12 (Low, Bug): Race trùng email/username trả 500 thay vì 409
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `admin.service.ts:238, 363; student.service.ts:288-290, 776`
+- **Vấn đề:** Double-click tạo tài khoản.
+- **Cách sửa:** Map P2002 sang 409.
+
+#### U-13 (Low, Bug): Đếm liên kết rồi xoá không trong transaction (chưa tái hiện)
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `admin.service.ts:387-394; user.service.ts:625-636`
+- **Vấn đề:** Tài khoản con gắn chen vào bị cascade xoá.
+- **Cách sửa:** FK RESTRICT hoặc khoá dòng cha.
+
+#### R-05 (Low, Security): TTL chống replay ngắn hơn hạn chữ ký khi lệch đồng hồ
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `rpc-actor-replay.interceptor.ts:48-53`
+- **Vấn đề:** Dùng lại được ở cuối cửa sổ.
+- **Cách sửa:** TTL ≥ 2 × max age.
+
+#### R-08 (Low, Bug): `.env.example`/`check-env` không khớp mô hình exchange/ACL mới
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `.env.example:29-30; check-env.mjs:37-41`
+- **Vấn đề:** Dev theo mẫu bị broker từ chối 403.
+- **Cách sửa:** Thêm `RMQ_EXCHANGES`, sửa danh sách bắt buộc.
+
+#### R-09 (Low, Bug): Reply queue exclusive tên cố định có thể gây crash khi reconnect (chưa xác nhận)
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `rmq-exchange.ts:92-134`
+- **Vấn đề:** 405 RESOURCE_LOCKED không có listener.
+- **Cách sửa:** Tên mới mỗi lần setup; gắn listener `error`.
+
+#### D-09 (Low, Bug): `docker.env.example` thiếu biến; `check-env` báo hợp lệ khi compose vẫn lỗi (gộp R-06)
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `docker.env.example; check-env.mjs:37-41, 149-158`
+- **Vấn đề:** Thiếu `REDIS_PASSWORD`, `RPC_KEY_*`; dùng khoá chung mất tách biệt.
+- **Cách sửa:** Bổ sung mẫu, sửa REQUIRED, chạy check-env khi deploy.
+
+#### D-10 (Low, Security): Actions và base image không ghim SHA/digest
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `cd.yaml; ci.yaml; Dockerfile`
+- **Vấn đề:** Rủi ro supply chain.
+- **Cách sửa:** Ghim SHA, dùng Renovate/Dependabot.
+
+#### D-11 (Low, Bug): Tag version image có thể bị ghi đè
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `cd.yaml:86-109; next-version.sh`
+- **Vấn đề:** Rollback chạy nhầm nội dung.
+- **Cách sửa:** Deploy theo digest.
+
+#### D-12 (Low, Bug): Test không được typecheck/lint: 53 lỗi TS (F-31 chưa trọn)
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `eslint.config.mjs:18-21; jest.config.js`
+- **Vấn đề:** Mock cũ vẫn xanh khi chữ ký đổi.
+- **Cách sửa:** Thêm `tsconfig.test.json` vào CI.
+
+#### D-13 (Low, Bug): 3 seed và `test:e2e` bị hỏng
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `scripts/seed-{edu-flow,dashboard,curriculum-demo}.ts; package.json`
+- **Vấn đề:** Import module/file không tồn tại.
+- **Cách sửa:** Xoá hoặc sửa.
+
+#### D-14 (Low, Security): Guard seed chỉ dựa `NODE_ENV`; script in mật khẩu chung
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `scripts/_guard-not-production.ts; seed-role-accounts.ts`
+- **Vấn đề:** URL trỏ production vẫn chạy được.
+- **Cách sửa:** Chặn host không phải local.
+
+#### D-15 (Low, Security): `bun audit`: 2 high, 4 moderate ở toolchain dev (`--prod` sạch)
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `package.json; bun.lock`
+- **Vấn đề:** effect, mysql2, glob, minimatch.
+- **Cách sửa:** Nâng prisma / overrides; thêm audit vào CI.
+
+#### D-16 (Low, Security): Container chưa hardening, nhận thừa secret
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `docker-compose.yml; Dockerfile`
+- **Vấn đề:** Thiếu cap_drop, no-new-privileges; nạp cả SMTP_*.
+- **Cách sửa:** Bỏ biến thừa, thêm hardening.
+
+#### D-17 (Low, Security): `.gitignore` bỏ sót file env/khoá
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `.gitignore`
+- **Vấn đề:** `git add .` có thể đưa `.env.production` lên repo public.
+- **Cách sửa:** Ignore `.env*`, `*.pem`, `*.key`.
+
+#### I1 (Info, Security): Một số bộ đếm chưa fail-closed khi thiếu `count` (F-18)
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.service.ts:1019-1025; user.service.ts:732-733`
+- **Vấn đề:** Hiện `third` luôn trả số.
+- **Cách sửa:** Dùng chung hàm đọc bộ đếm.
+
+#### I2 (Info, Bug): Email không giới hạn độ dài
+
+- **Khu vực:** Auth/Session
+- **Vị trí:** `auth.schema.ts:38-42`
+- **Vấn đề:** Trên 255 ký tự gây 500.
+- **Cách sửa:** `.max(254)`.
+
+#### U-15 (Info, Security): HTTP/RPC/gateway lệch quyền ở vài chỗ
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `student.service.ts:809-814; user.service.ts:67-75`
+- **Vấn đề:** Service cho TUTOR xoá, gateway đang chặn.
+- **Cách sửa:** Kiểm tra quyền trong service.
+
+#### U-16 (Info, Bug): Phân trang không ổn định khi trùng `createdAt`
+
+- **Khu vực:** User/Admin/Student
+- **Vị trí:** `user/admin/student repository`
+- **Vấn đề:** Lặp hoặc mất dòng.
+- **Cách sửa:** Thêm tie-breaker `id`.
+
+#### R-10 (Info, Security): System compose bật Swagger mặc định (liên quan F-35)
+
+- **Khu vực:** RPC/RabbitMQ
+- **Vị trí:** `gateway/docker-compose.system.yml:186`
+- **Vấn đề:** Gateway publish cổng 8888 cũng dùng mặc định này.
+- **Cách sửa:** Mặc định `false`.
+
+#### D-18 (Info, Bug): Cấu hình và tài liệu lệch thực tế
+
+- **Khu vực:** Hạ tầng/CI
+- **Vị trí:** `.gitlab-ci.yml:73-82; ci.yaml:22; coverage-report.txt`
+- **Vấn đề:** Còn deploy Railway; Node 24 ở CI, 22 ở image; file coverage cũ.
+- **Cách sửa:** Dọn dẹp.
+
+### Còn lại
+
+- **D-01** (Fix một phần): Deploy đã phải qua CI. Còn: bật branch protection và người duyệt trên GitHub.
+- **M2** (Chưa sửa): Cần chốt sản phẩm: reset mật khẩu khi link Google lần đầu sẽ ảnh hưởng người dùng thật.
+- **M6** (Chưa sửa): Cần chốt sản phẩm: vai trò mặc định khi đăng ký bằng Google.
+- **U-04** (Fix một phần): Đã chặn ở service (409). FK vẫn là CASCADE.
+- **R-03** (Fix một phần): Hết retry lỗi 4xx và retry email sau timeout. Gửi mail vẫn nằm trong luồng trả lời.
+- **D-04** (Fix một phần): Code đã sửa. Còn: đổi tên CORS_ORIGINS, TRUST_PROXY_HOPS trong docker.env (local và VPS).
+- **D-07** (Fix một phần): prisma đọc DATABASE_URL, docs đã sửa. Còn: chốt repo sở hữu migration.
+- **D-08** (Fix một phần): Email seed đã đổi sang biến môi trường/example.test. Còn: đổi mật khẩu các tài khoản từng seed; lịch sử git vẫn còn.
+- **L1** (Chưa sửa): Cần chốt sản phẩm: có chặn đăng nhập khi email chưa xác minh không.
+- **L6** (Fix một phần): Đã tra theo googleId. Còn: unique index (migration ở gateway).
+- **L7** (Fix một phần): Đã sửa cookie path. Còn: callback URL trong env trỏ tới route không tồn tại ở user.
+- **U-09** (Fix một phần): Đã có schema chung. Còn: unique index (migration ở gateway) và rà mã cũ không đủ 6 ký tự.
+- **D-10** (Fix một phần): Actions đã ghim SHA, thêm Dependabot. Base image chưa ghim digest.
+- **D-15** (Fix một phần): CI chạy bun audit --prod. Lỗ hổng ở toolchain dev chờ bản vá.
+- **D-16** (Fix một phần): Đã hardening compose. Còn: bỏ SMTP_*/MAIL_FROM khỏi docker.env.
+- **D-18** (Fix một phần): Đã sửa Node version, comment Dockerfile, xoá coverage cũ. Còn: .gitlab-ci.yml vẫn deploy Railway.

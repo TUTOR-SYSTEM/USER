@@ -83,7 +83,6 @@ bun run format:check      # Prettier check
 bun run test              # Unit tests (Jest)
 bun run test:watch        # Unit tests in watch mode
 bun run test:cov          # Unit tests with coverage
-bun run test:e2e          # E2E tests
 bun run test:debug        # Debug tests with inspect
 
 # Database (Prisma) — prisma/schema.prisma maps onto the existing users/grades tables.
@@ -98,10 +97,8 @@ bun run db:studio         # Prisma Studio
 # Database Seeds (scripts/*.ts, Bun runtime)
 bun run db:seed:user / users-bulk / grades
 # seed-categories.ts / seed-wallet.ts still target tables that don't exist anywhere (dead,
-# commented out even in gateway's merged schema) — do not run them. seed-edu-flow.ts /
-# seed-dashboard.ts / seed-curriculum-demo.ts now type-check again (their tables live in
-# gateway's merged schema), but they seed tutor-service-owned tables, not anything this repo
-# queries — only run them if you actually want that cross-service seed data.
+# commented out even in gateway's merged schema) — do not run them.
+# Seeds refuse a non-local database unless ALLOW_REMOTE_SEED=true.
 
 # Containers (Postgres + Redis)
 bun compose:up / compose:down

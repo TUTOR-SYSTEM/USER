@@ -111,23 +111,35 @@ export class AuthRpcController {
   }
 
   @MessagePattern('auth.resendVerifyEmail')
-  resendVerifyEmail(@Payload() dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
+  resendVerifyEmail(
+    @Payload() payload: ForgotPasswordDto & ClientIpPayload,
+  ): Promise<ForgotPasswordResponseDto> {
+    const { clientIp, rest } = splitClientIp(payload);
     return this.authService.resendVerifyEmailService(
-      parseRpcPayload<ForgotPasswordDto>(forgotPasswordSchema, dto),
+      parseRpcPayload<ForgotPasswordDto>(forgotPasswordSchema, rest),
+      clientIp,
     );
   }
 
   @MessagePattern('auth.forgotPassword')
-  forgotPassword(@Payload() dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
+  forgotPassword(
+    @Payload() payload: ForgotPasswordDto & ClientIpPayload,
+  ): Promise<ForgotPasswordResponseDto> {
+    const { clientIp, rest } = splitClientIp(payload);
     return this.authService.forgotPasswordService(
-      parseRpcPayload<ForgotPasswordDto>(forgotPasswordSchema, dto),
+      parseRpcPayload<ForgotPasswordDto>(forgotPasswordSchema, rest),
+      clientIp,
     );
   }
 
   @MessagePattern('auth.resetPassword')
-  resetPassword(@Payload() dto: ResetPasswordDto): Promise<ResetPasswordResponseDto> {
+  resetPassword(
+    @Payload() payload: ResetPasswordDto & ClientIpPayload,
+  ): Promise<ResetPasswordResponseDto> {
+    const { clientIp, rest } = splitClientIp(payload);
     return this.authService.resetPasswordService(
-      parseRpcPayload<ResetPasswordDto>(resetPasswordSchema, dto),
+      parseRpcPayload<ResetPasswordDto>(resetPasswordSchema, rest),
+      clientIp,
     );
   }
 

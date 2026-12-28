@@ -50,8 +50,7 @@ describe('AdminService', () => {
       updateByIdAndRole: jest.fn().mockResolvedValue(undefined),
       deleteByIdAndRole: jest.fn().mockResolvedValue(undefined),
       list: jest.fn().mockResolvedValue({ rows: [], pagination: { total: 0 } }),
-      countLinkedUsers: jest.fn().mockResolvedValue(0),
-      unlinkNonStudentsFromTutor: jest.fn().mockResolvedValue({ count: 0 }),
+      syncParentTutor: jest.fn().mockResolvedValue(undefined),
       countClassesByTutors: jest.fn().mockResolvedValue([]),
       findStudentsByTutors: jest.fn().mockResolvedValue([]),
     };
@@ -74,46 +73,28 @@ describe('AdminService', () => {
     subjects: ['Math', ' Physics ', ''],
   };
 
-  describe('deleteTutor linked accounts', () => {
-    it('detaches linked parents, then deletes the tutor when no student is linked', async () => {
-      repo.findByIdAndRole.mockResolvedValue(row({ role: 'TUTOR' }));
-      repo.countLinkedUsers.mockResolvedValue(0);
-      repo.deleteByIdAndRole.mockResolvedValue({ id: USER_ID });
+  describe.each([
+    ['deleteTutor', 'TUTOR'],
+    ['deleteParent', 'PARENT'],
+  ] as const)('%s linked accounts', (method, role) => {
+    beforeEach(() => repo.findByIdAndRole.mockResolvedValue(row({ role })));
 
-      await expect(service.deleteTutor(USER_ID, ADMIN_ACTOR)).resolves.toEqual({ id: USER_ID });
-      expect(repo.unlinkNonStudentsFromTutor).toHaveBeenCalledWith(USER_ID);
-      expect(repo.deleteByIdAndRole).toHaveBeenCalledWith(USER_ID, 'TUTOR');
-    });
+    it('refuses while something is still linked to the account', async () => {
+      repo.deleteByIdAndRole.mockResolvedValue({ conflict: true });
 
-    it('refuses while students are linked and detaches nothing', async () => {
-      repo.findByIdAndRole.mockResolvedValue(row({ role: 'TUTOR' }));
-      repo.countLinkedUsers.mockResolvedValue(1);
+      const err = await service[method](USER_ID, ADMIN_ACTOR).catch((e) => e);
 
-      const err = await service.deleteTutor(USER_ID, ADMIN_ACTOR).catch((e) => e);
-      expect(err).toBeInstanceOf(ConflictException);
-      expect(repo.unlinkNonStudentsFromTutor).not.toHaveBeenCalled();
-      expect(repo.deleteByIdAndRole).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('deleteParent', () => {
-    it('refuses to delete a parent who still has linked students', async () => {
-      repo.findByIdAndRole.mockResolvedValue(row({ role: 'PARENT' }));
-      repo.countLinkedUsers.mockResolvedValue(2);
-
-      const err = await service.deleteParent(USER_ID, ADMIN_ACTOR).catch((e) => e);
       expect(err).toBeInstanceOf(ConflictException);
       expect(err.getResponse()).toMatchObject({ message: ERROR_MESSAGES.USER_HAS_LINKED_ACCOUNTS });
-      expect(repo.deleteByIdAndRole).not.toHaveBeenCalled();
+      expect(rmq.send).not.toHaveBeenCalled();
     });
 
-    it('deletes a parent with no linked students', async () => {
-      repo.findByIdAndRole.mockResolvedValue(row({ role: 'PARENT' }));
-      repo.countLinkedUsers.mockResolvedValue(0);
-      repo.deleteByIdAndRole.mockResolvedValue({ id: USER_ID });
+    it('deletes an account with no links and revokes its sessions', async () => {
+      repo.deleteByIdAndRole.mockResolvedValue({ conflict: false });
 
-      await expect(service.deleteParent(USER_ID, ADMIN_ACTOR)).resolves.toEqual({ id: USER_ID });
-      expect(repo.deleteByIdAndRole).toHaveBeenCalledWith(USER_ID, 'PARENT');
+      await expect(service[method](USER_ID, ADMIN_ACTOR)).resolves.toEqual({ id: USER_ID });
+      expect(repo.deleteByIdAndRole).toHaveBeenCalledWith(USER_ID, role);
+      expect(rmq.send).toHaveBeenCalled();
     });
   });
 
@@ -546,7 +527,7 @@ describe('AdminService', () => {
   describe('deleteTutor / deleteStudent', () => {
     it('deletes only within the requested role', async () => {
       repo.findByIdAndRole.mockResolvedValue(row());
-      repo.deleteByIdAndRole.mockResolvedValue({ id: USER_ID });
+      repo.deleteByIdAndRole.mockResolvedValue({ conflict: false });
 
       await expect(service.deleteTutor(USER_ID, ADMIN_ACTOR)).resolves.toEqual({ id: USER_ID });
       expect(repo.deleteByIdAndRole).toHaveBeenCalledWith(USER_ID, 'TUTOR');

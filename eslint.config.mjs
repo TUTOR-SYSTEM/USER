@@ -16,8 +16,8 @@ export default tseslint.config(
       '*.config.cjs',
       '**/*.test.ts',
       // The tsconfig project used by type-aware linting includes only `src/**` (rootDir is src),
-      // so spec files outside it would make every test file a parsing error. They are still
-      // type-checked by Jest/ts-jest; lint src separately.
+      // so spec files outside it would make every test file a parsing error. Jest (swc) does not
+      // type-check them; `bun run typecheck` does, through tsconfig.test.json.
       '**/*.spec.ts',
       'test/support/**',
       'src/packages/interfaces/**',

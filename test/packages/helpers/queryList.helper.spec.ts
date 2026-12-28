@@ -59,7 +59,7 @@ describe('buildListWhereClause', () => {
   it('keeps falsy but defined values such as 0, false and empty string', () => {
     expect(
       buildListWhereClause({
-        filters: { qty: 0, active: false, code: '' },
+        filters: { qty: 0, active: false, code: '' } as never,
         filterColumns: {
           qty: { column: 'qty' },
           active: { column: 'active' },
@@ -103,7 +103,7 @@ describe('buildListWhereClause', () => {
       buildListWhereClause({
         search: 'x',
         searchableColumns: { name: { column: 'name' } },
-        filters: { status: 'OPEN', qty: 2 },
+        filters: { status: 'OPEN', qty: 2 } as never,
         filterColumns: { status: { column: 'status' }, qty: { column: 'qty' } },
       }),
     ).toEqual({ AND: [{ OR: [{ name: contains('x') }] }, { status: 'OPEN' }, { qty: 2 }] });

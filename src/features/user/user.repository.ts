@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/database.module';
 import type { Prisma } from '../../generated/prisma/client';
 import type { GetUsersQueryDto, UpdateGradeDto, UserDataFieldDto } from '@packages/entities/user';
+import { countOwnedTeachingRows } from '../../database/teaching-rows';
 
 const userListSelect = {
   id: true,
@@ -24,6 +25,10 @@ export class UserRepository {
     if (!allowed.includes(field)) return [];
 
     return this.db.user.findMany({ where: { [field]: value } });
+  }
+
+  async findByGoogleId(googleId: string) {
+    return this.db.user.findFirst({ where: { googleId } });
   }
 
   async findById(id: string) {
@@ -71,7 +76,7 @@ export class UserRepository {
     return this.db.user.findMany({
       where: whereClause,
       select: userListSelect,
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: limit,
       skip: offset,
     });
@@ -109,6 +114,21 @@ export class UserRepository {
   /** Accounts that point at `id` as their tutor or parent — deleting `id` would cascade to them. */
   async countLinkedUsers(id: string): Promise<number> {
     return this.db.user.count({ where: { OR: [{ tutorId: id }, { parentId: id }] } });
+  }
+
+  async countTeachingRows(id: string): Promise<number> {
+    return countOwnedTeachingRows(this.db, id);
+  }
+
+  /** True when the student sits in a class taught by a tutor other than `tutorId`. */
+  async hasEnrollmentWithOtherTutor(studentId: string, tutorId: string | null): Promise<boolean> {
+    const rows = await this.db.$queryRaw<{ n: number }[]>`
+      SELECT COUNT(*)::int AS n
+      FROM class_students cs
+      JOIN classes c ON c.id = cs.class_id
+      WHERE cs.student_id = ${studentId}::uuid
+        AND c.tutor_id IS DISTINCT FROM ${tutorId}::uuid`;
+    return (rows[0]?.n ?? 0) > 0;
   }
 
   async findGradesByUser(userId: string) {
@@ -197,7 +217,13 @@ export class UserRepository {
       if (!target) return null;
       if (target.role === 'ADMIN' && target.isActive === true) {
         const activeAdmins = await tx.user.count({ where: { role: 'ADMIN', isActive: true } });
-        if (activeAdmins <= 1) return { conflict: true as const };
+        if (activeAdmins <= 1) return { conflict: 'last-admin' as const };
+      }
+      // Locked so nothing can be linked between the check and the cascading delete.
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
+      const linked = await tx.user.count({ where: { OR: [{ tutorId: id }, { parentId: id }] } });
+      if (linked > 0 || (await countOwnedTeachingRows(tx, id)) > 0) {
+        return { conflict: 'linked' as const };
       }
       await tx.user.deleteMany({ where: { id } });
       return { conflict: false as const };

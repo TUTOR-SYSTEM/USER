@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ERROR_MESSAGES } from 'src/data/constants';
 import { loginPasswordSchema, newPasswordSchema } from '../auth/password.schema';
+import { userCodeSchema } from '../auth/user-code.schema';
 
 export const getUsersQuerySchema = z.preprocess(
   (val) => {
@@ -77,7 +78,7 @@ export const updateGradeSchema = z.object({
  */
 export const updateUserSchema = z
   .object({
-    email: z.string().trim().email({ message: 'Invalid email address' }).optional(),
+    email: z.string().trim().email({ message: 'Invalid email address' }).max(254).optional(),
     // Only read when the caller changes their OWN email; never written to the row.
     currentPassword: loginPasswordSchema.optional(),
     username: z
@@ -120,11 +121,7 @@ export const updateUserSchema = z
       .max(5000, { message: 'Description must be at most 5000 characters' })
       .nullable()
       .optional(),
-    userCode: z
-      .string()
-      .max(6, { message: 'User code must be at most 6 characters' })
-      .nullable()
-      .optional(),
+    userCode: userCodeSchema.nullable().optional(),
     gender: z.enum(['MALE', 'FEMALE', 'OTHER']).nullable().optional(),
     dateOfBirth: z.coerce.date().nullable().optional(),
     address: z.string().nullable().optional(),
@@ -174,12 +171,13 @@ export const createUserSchema = z.object({
     .string({ message: 'Email is required' })
     .trim()
     .min(1, { message: 'Email is required' })
-    .email({ message: 'Invalid email address' }),
+    .email({ message: 'Invalid email address' })
+    .max(254),
   username: z
     .string()
     .trim()
     .min(1, { message: 'Username must be at least 1 character' })
-    .max(100, { message: 'Username must be at most 100 characters' })
+    .max(50, { message: 'Username must be at most 50 characters' })
     .optional(),
   firstName: z
     .string({ message: 'First name is required' })
@@ -203,17 +201,17 @@ export const createUserSchema = z.object({
     })
     .optional(),
   isActive: z.boolean({ message: 'isActive must be true or false ...' }).default(true),
-  description: z.string().default(''),
-  userCode: z.string().default(''),
+  description: z.string().max(5000).default(''),
+  userCode: z.union([z.literal(''), userCodeSchema]).default(''),
   gender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
   dateOfBirth: z.coerce.date().optional(),
   address: z.string().default(''),
-  district: z.string().default(''),
-  province: z.string().default(''),
-  subjects: z.string().default(''),
-  facebookId: z.string().default(''),
-  googleId: z.string().default(''),
-  school: z.string().default(''),
+  district: z.string().max(30).default(''),
+  province: z.string().max(30).default(''),
+  subjects: z.string().max(255).default(''),
+  facebookId: z.string().max(200).default(''),
+  googleId: z.string().max(200).default(''),
+  school: z.string().max(255).default(''),
   relationship: z.enum(['MOTHER', 'FATHER', '']).default(''),
   gradesId: z
     .array(

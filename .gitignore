@@ -41,6 +41,12 @@ lerna-debug.log*
 .env.production.local
 .env.local
 .env
+.env.*
+*.env
+!.env.example
+!docker.env.example
+*.pem
+*.key
 # temp directory
 .temp
 .tmp

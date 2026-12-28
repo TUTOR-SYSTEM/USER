@@ -5,6 +5,8 @@ on:
   push:
     branches-ignore: [develop]
   workflow_dispatch:
+  # Deploy gọi lại toàn bộ CI trước khi build image
+  workflow_call:
 
 permissions:
   contents: read
@@ -15,15 +17,15 @@ jobs:
     timeout-minutes: 10
     steps:
       - &checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - &install-node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 24
+          node-version: 22
       - &install-bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - &cache-node_modules
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: node_modules
           key: ${{ runner.os }}-node_modules-${{ hashFiles('bun.lock') }}
@@ -65,6 +67,8 @@ jobs:
       - *cache-node_modules
       - *install
       - run: bun run test:ci
+      # Chỉ dependency chạy thật; toolchain dev được theo dõi riêng
+      - run: bun audit --prod
 
   build:
     needs: [typecheck, lint, test]

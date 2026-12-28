@@ -26,6 +26,7 @@ import {
   notifyRecipients,
   sendAccountCreatedMail,
   usernameBase,
+  withVisibleEmail,
 } from '@packages/helpers';
 import { RmqProducer } from '../rabbitmq/rmq.producer';
 import type { UserActor } from '../user/user.service';
@@ -82,13 +83,17 @@ export class AdminService {
     this.assertAdmin(actor);
     this.assertUuid(id);
     await this.getManagedUser(id, 'TUTOR');
+    // Hash first so the old password is not usable between the revoke and the write.
+    const hashedPassword = await hashData(password);
     // Revoke first: if Redis fails the password stays as it was, never changed with old sessions alive.
     await revokeAllUserSessions(this.rmqProducer, id);
     await this.adminRepository.updateByIdAndRole(id, 'TUTOR', {
-      password: await hashData(password),
+      password: hashedPassword,
       // An admin-set password is temporary: the tutor must choose their own at next sign-in.
       mustChangePassword: true,
     });
+    // Again: a sign-in with the old password may have raced the write.
+    await revokeAllUserSessions(this.rmqProducer, id);
     return { id, passwordUpdated: true };
   }
 
@@ -117,13 +122,17 @@ export class AdminService {
     this.assertAdmin(actor);
     this.assertUuid(id);
     await this.getManagedUser(id, 'PARENT');
+    // Hash first so the old password is not usable between the revoke and the write.
+    const hashedPassword = await hashData(password);
     // Revoke first: if Redis fails the password stays as it was, never changed with old sessions alive.
     await revokeAllUserSessions(this.rmqProducer, id);
     await this.adminRepository.updateByIdAndRole(id, 'PARENT', {
-      password: await hashData(password),
+      password: hashedPassword,
       // Mật khẩu do admin đặt là tạm thời: phụ huynh phải tự đặt lại khi đăng nhập.
       mustChangePassword: true,
     });
+    // Again: a sign-in with the old password may have raced the write.
+    await revokeAllUserSessions(this.rmqProducer, id);
     return { id, passwordUpdated: true };
   }
 
@@ -152,7 +161,10 @@ export class AdminService {
     const { parentId, ...row } = detail;
 
     const parent = parentId ? await this.adminRepository.findParentInfo(parentId) : null;
-    return { ...this.mapRow(row), parent };
+    return {
+      ...this.mapRow(row),
+      parent: parent && withVisibleEmail(parent),
+    };
   }
 
   async updateStudent(id: string, dto: UpdateManagedStudentDto, actor: UserActor) {
@@ -186,6 +198,7 @@ export class AdminService {
     }
 
     await this.updateManagedUser(id, 'STUDENT', dto);
+    if (dto.tutorId !== undefined) await this.adminRepository.syncParentTutor(id);
     return this.getStudentDetail(id);
   }
 
@@ -340,6 +353,7 @@ export class AdminService {
         throw this.fieldConflict('email', ERROR_MESSAGES.EMAIL_EXISTS);
       }
       dto = { ...dto, email };
+      // `existingRow` hides placeholder addresses, so compare against "no real email".
       emailChanged = email !== existingRow.email;
     }
     if (dto.username) {
@@ -360,14 +374,17 @@ export class AdminService {
         : {}),
     };
 
+    // A deactivated account or a new email must not keep sessions alive. Revoked before the write (a
+    // failure leaves the row unchanged, so a retry revokes again) and after it (racing sign-in).
+    const revokes = dto.isActive === false || emailChanged;
+    if (revokes) await revokeAllUserSessions(this.rmqProducer, id);
     const updated = await this.adminRepository.updateByIdAndRole(id, role, writeData);
     if (!updated) {
       throw new NotFoundException(
         role === 'TUTOR' ? ERROR_MESSAGES.TUTOR_NOT_FOUND : ERROR_MESSAGES.STUDENT_NOT_FOUND,
       );
     }
-    // A deactivated account must not keep any of its sessions alive.
-    if (dto.isActive === false || emailChanged) await revokeAllUserSessions(this.rmqProducer, id);
+    if (revokes) await revokeAllUserSessions(this.rmqProducer, id);
     return this.mapRow(updated);
   }
 
@@ -383,18 +400,13 @@ export class AdminService {
       );
     const existing = await this.adminRepository.findByIdAndRole(id, role);
     if (!existing) throw notFound();
-    // users.tutor_id / users.parent_id cascade on delete — refuse while students are linked.
-    if ((await this.adminRepository.countLinkedUsers(id)) > 0) {
-      throw new ConflictException(ERROR_MESSAGES.USER_HAS_LINKED_ACCOUNTS);
-    }
-    // Parents linked to a tutor are not students: detach them first so they survive the cascade.
-    if (role === 'TUTOR') {
-      await this.adminRepository.unlinkNonStudentsFromTutor(id);
-    }
-    const deleted = await this.adminRepository.deleteByIdAndRole(id, role);
-    if (!deleted) throw notFound();
+    // Linked students and a tutor's classes/curriculums cascade on delete: refuse while any exist.
+    // Checked and deleted in one transaction with the row locked.
+    const result = await this.adminRepository.deleteByIdAndRole(id, role);
+    if (!result) throw notFound();
+    if (result.conflict) throw new ConflictException(ERROR_MESSAGES.USER_HAS_LINKED_ACCOUNTS);
     await revokeAllUserSessions(this.rmqProducer, id);
-    return { id: deleted.id };
+    return { id };
   }
 
   // ─── Helpers ───────────────────────────────────────────────────────
@@ -431,7 +443,7 @@ export class AdminService {
   ): Omit<T, 'subjects'> & {
     subjects: string[];
   } {
-    return { ...row, subjects: this.splitSubjects(row.subjects) };
+    return { ...withVisibleEmail(row), subjects: this.splitSubjects(row.subjects) };
   }
 
   private async ensureUniqueUsername(username: string): Promise<string> {

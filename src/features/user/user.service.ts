@@ -32,6 +32,8 @@ import {
   sendAccountCreatedMail,
   pickFreeUsername,
   usernameBase,
+  visibleEmail,
+  withVisibleEmail,
   hashData,
   hashRefreshToken,
   refreshHashRedisKey,
@@ -72,6 +74,7 @@ const SELF_UPDATE_RESTRICTED_FIELDS = [
   'tutorId',
   'googleId',
   'facebookId',
+  'gradesId',
 ] as const satisfies readonly (keyof UpdateUserDto)[];
 
 /** Wrong "current password" answers allowed per account per window (change password / change email). */
@@ -151,7 +154,7 @@ function toListItem(row: {
 }): ManagedUserListItem {
   return {
     id: row.id,
-    email: row.email,
+    email: visibleEmail(row.email),
     firstName: row.firstName,
     lastName: row.lastName,
     phone: row.phone ?? null,
@@ -235,7 +238,7 @@ export class UserService {
       (actor.role === 'TUTOR' && user.role === 'STUDENT' && user.tutorId === actor.id);
     if (!canRead) throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
 
-    return omitPassword(user);
+    return withVisibleEmail(omitPassword(user));
   }
 
   // TODO: get users by searchable field
@@ -273,7 +276,7 @@ export class UserService {
   /** ADMIN-only lookup used by `GET /user/getUserByField` and `user.getUserByField`. */
   async findUsersByFieldPublic(dto: UserDataFieldDto, actor: UserActor): Promise<PublicUser[]> {
     this.assertAdmin(actor);
-    return (await this.getUserByField(dto)).map((user) => omitPassword(user));
+    return (await this.getUserByField(dto)).map((user) => withVisibleEmail(omitPassword(user)));
   }
 
   /**
@@ -365,8 +368,8 @@ export class UserService {
         password: hashedPassword,
         role,
         emailVerified,
-        // Staff-created STUDENT/TUTOR accounts must choose their own password at first sign-in.
-        mustChangePassword: sendCredentials && (role === 'STUDENT' || role === 'TUTOR'),
+        // Staff-created accounts get their password by mail: they must replace it at first sign-in.
+        mustChangePassword: sendCredentials,
       });
 
       // Staff-created accounts get their login credentials by mail; self sign-up/OAuth do not.
@@ -476,7 +479,20 @@ export class UserService {
     // never changed while old sessions are still alive.
     await this.revokeAllSessions(id);
     const updated = await this.userRepo.updatePassword(id, hashedPassword);
+    // Again: a sign-in with the old password may have raced the write.
+    await this.revokeAllSessions(id);
     return updated && omitPassword(updated);
+  }
+
+  /** Same password, stronger hash: nothing is revoked and `mustChangePassword` stays as it is. */
+  async rehashPasswordService({ id, password }: { id: string; password: string }) {
+    await this.userRepo.update(id, { password: await hashData(password) });
+  }
+
+  /** The account bound to a Google sign-in, if any. */
+  async findByGoogleIdService(googleId: string): Promise<User | undefined> {
+    const user = await this.userRepo.findByGoogleId(googleId);
+    return user ? { ...user, role: user.role ?? 'STUDENT' } : undefined;
   }
 
   /**
@@ -501,6 +517,8 @@ export class UserService {
       (data.isActive === false || (data.role !== undefined && data.role !== 'ADMIN'))
     )
       throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
+    // Same rule as self-update: changing your own email needs the current password.
+    if (actor.id === id) await this.assertOwnEmailChange(id, data);
     return this.applyUserUpdate({ id, data, expectedRole });
   }
 
@@ -536,13 +554,7 @@ export class UserService {
 
     // Changing your own email changes who can reset your password, so it needs the current password
     // (a stolen access token alone is not enough). An admin editing someone else is not asked.
-    if (actor.id === id && data.email !== undefined) {
-      const current = await this.userRepo.findById(id);
-      if (current && normalizeEmail(data.email) !== current.email) {
-        const account = await this.userRepo.findWithPassword(id);
-        if (account) await this.assertCurrentPassword(id, data.currentPassword, account.password);
-      }
-    }
+    if (actor.id === id) await this.assertOwnEmailChange(id, data);
 
     return this.applyUserUpdate({ id, data });
   }
@@ -624,16 +636,13 @@ export class UserService {
     // would silently delete every student linked to them. Refuse until those links are moved.
     await this.assertNoLinkedAccounts(id);
 
-    if (user.role === 'ADMIN') {
-      const result = await this.userRepo.deleteGuarded(id);
-      if (result?.conflict) {
-        throw new ConflictException(ERROR_MESSAGES.LAST_ADMIN_CANNOT_BE_REMOVED);
-      }
-      if (!result) {
-        throw new NotFoundException(ERROR_MESSAGES.USER_NOT_FOUND);
-      }
-    } else {
-      await this.userRepo.delete(id);
+    const result = await this.userRepo.deleteGuarded(id);
+    if (!result) throw new NotFoundException(ERROR_MESSAGES.USER_NOT_FOUND);
+    if (result.conflict === 'linked') {
+      throw new ConflictException(ERROR_MESSAGES.USER_HAS_LINKED_ACCOUNTS);
+    }
+    if (result.conflict) {
+      throw new ConflictException(ERROR_MESSAGES.LAST_ADMIN_CANNOT_BE_REMOVED);
     }
     await this.revokeAllSessions(id);
     return { id };
@@ -670,25 +679,28 @@ export class UserService {
     // Order matters. Sessions are revoked first, so a Redis failure here leaves the password
     // unchanged and the old sessions as they were. Writing the password first could leave it
     // changed while the old sessions (possibly an attacker's) stay alive.
-    // Revoke ends every session, the current device included; it is re-created just below.
+    // Revoke ends every session, the current device included; a new one is created just below.
     await this.revokeAllSessions(userId);
     await this.userRepo.updatePassword(userId, hashedPassword);
+    await this.revokeAllSessions(userId);
+    // A new session id, so access tokens issued before the change (possibly stolen) die with it.
+    const newSid = randomUUID();
 
     const jwtTokensConfig = getJwtTokensConfig(this.configService);
     const refreshToken = await signRefreshToken(
       this.jwtService,
-      { sub: userId, email: fresh.email ?? '', sid },
+      { sub: userId, email: fresh.email ?? '', sid: newSid },
       jwtTokensConfig,
     );
     const ttlSeconds = jwtTokensConfig.refreshExpiresIn;
     try {
       await this.rmqProducer.send('redis.set', {
-        key: sessionRedisKey(userId, sid),
+        key: sessionRedisKey(userId, newSid),
         value: '1',
         ttlSeconds,
       });
       await this.rmqProducer.send('redis.set', {
-        key: refreshHashRedisKey(userId, sid),
+        key: refreshHashRedisKey(userId, newSid),
         value: hashRefreshToken(refreshToken),
         ttlSeconds,
       });
@@ -702,6 +714,14 @@ export class UserService {
   }
 
   // ─── helpers ──────────────────────────────────────────────────────
+
+  private async assertOwnEmailChange(id: string, data: UpdateUserDto): Promise<void> {
+    if (data.email === undefined) return;
+    const current = await this.userRepo.findById(id);
+    if (!current || normalizeEmail(data.email) === current.email) return;
+    const account = await this.userRepo.findWithPassword(id);
+    if (account) await this.assertCurrentPassword(id, data.currentPassword, account.password);
+  }
 
   /**
    * Checks the password the caller typed as "current password". Wrong answers are counted per
@@ -729,8 +749,8 @@ export class UserService {
         0,
       );
       // An empty reply is unknown, not zero: fail closed rather than let the attempt through.
-      if (!reply) throw new Error('empty redis.incr reply');
-      attempts = reply.count ?? 0;
+      if (!Number.isFinite(reply?.count)) throw new Error('invalid redis.incr reply');
+      attempts = reply!.count;
     } catch (error) {
       this.logger.warn('Current-password attempt counter unavailable', error);
       throw new ServiceUnavailableException(ERROR_MESSAGES.SECURITY_CHECK_UNAVAILABLE);
@@ -835,6 +855,21 @@ export class UserService {
     }
     if (data.parentId) await this.assertLinkTarget(id, data.parentId, 'PARENT');
     if (data.tutorId) await this.assertLinkTarget(id, data.tutorId, 'TUTOR');
+    // Same link rules as the admin and student surfaces.
+    if (data.role !== undefined && data.role !== user.role) {
+      if (user.role === 'TUTOR' || user.role === 'PARENT') await this.assertNoLinkedAccounts(id);
+      if (user.role === 'TUTOR' && (await this.userRepo.countTeachingRows(id)) > 0) {
+        throw new ConflictException(ERROR_MESSAGES.USER_HAS_LINKED_ACCOUNTS);
+      }
+    }
+    const tutorChanged = data.tutorId !== undefined && data.tutorId !== user.tutorId;
+    if (
+      tutorChanged &&
+      user.role === 'STUDENT' &&
+      (await this.userRepo.hasEnrollmentWithOtherTutor(id, data.tutorId ?? null))
+    ) {
+      throw new BadRequestException(ERROR_MESSAGES.CLASS_TUTOR_CONFLICT);
+    }
 
     // An admin losing the ADMIN role or being deactivated must not be the last one left.
     const demotes = data.role !== undefined && data.role !== user.role;
@@ -851,6 +886,10 @@ export class UserService {
       ...sanitizeUpdate(data),
       ...(emailChanged ? { emailVerified: false } : {}),
     };
+    // A role change, deactivation or new email must not leave old sessions alive. Revoked before the
+    // write (a failure leaves the row unchanged, so a retry revokes again) and after it.
+    const revokes = demotes || revokesSessions || emailChanged;
+    if (revokes) await this.revokeAllSessions(id);
     // Demoting/deactivating an ADMIN goes through the atomic last-admin guard.
     const updated =
       user.role === 'ADMIN' && (demotes || revokesSessions)
@@ -862,9 +901,7 @@ export class UserService {
           })
         : await this.userRepo.update(id, updateData);
 
-    // A role change or deactivation must not leave the old access alive for up to the token TTL.
-    // A role/status change or a new email must not leave old sessions alive for up to the token TTL.
-    if (demotes || revokesSessions || emailChanged) await this.revokeAllSessions(id);
-    return updated && omitPassword(updated);
+    if (revokes) await this.revokeAllSessions(id);
+    return updated && withVisibleEmail(omitPassword(updated));
   }
 }

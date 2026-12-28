@@ -92,7 +92,7 @@ describe('RmqProducer rpcSig signing (report F-01, F-07)', () => {
     expect(second.rpcSigTs).toBeGreaterThan(first.rpcSigTs as number);
     expect(verifyRpcSignature('email.sendPasswordResetOtp', second, SECRET)).toBe(true);
     // Same logical call: trace headers are kept across attempts.
-    const headersOf = (call: unknown[]) => (call[1] as RmqRecord<unknown>).options.headers;
+    const headersOf = (call: unknown[]) => (call[1] as RmqRecord<unknown>).options!.headers;
     expect(headersOf(third.send.mock.calls[1])).toEqual(headersOf(third.send.mock.calls[0]));
   });
 

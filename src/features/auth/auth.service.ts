@@ -33,11 +33,13 @@ import {
   PARENT_SETUP_TTL_SECONDS,
   parentSetupRedisKey,
   parseParentSetupToken,
+  passwordStamp,
 } from '@packages/helpers/parent-setup.helper';
 import {
   compareData,
   hashData,
   hashRefreshToken,
+  needsRehash,
   refreshHashRedisKey,
   revokedAllRedisKey,
   revokedSessionRedisKey,
@@ -75,6 +77,13 @@ const resetPasswordOtpWindowRedisKey = (userId: string) => `reset-password-otp-w
 const FORGOT_PASSWORD_MAX_REQUESTS_PER_WINDOW = 3;
 const forgotPasswordRateRedisKey = (email: string) =>
   `forgot-password-rate:${createHash('sha256').update(email).digest('hex')}`;
+
+/**
+ * When the gateway forwards a signed client IP, the limits above count per (IP, address), so one
+ * caller cannot use up somebody else's quota. This multiple of each limit still caps the address as
+ * a whole across all IPs.
+ */
+const ADDRESS_CEILING_FACTOR = 3;
 
 /** Placeholder addresses (no real mailbox) never get reset or verification mail. */
 const PLACEHOLDER_EMAIL_SUFFIX = '@no-email.local';
@@ -335,7 +344,7 @@ export class AuthService {
    * one (no email, or the placeholder domain) are exempt. Runs only after the password was checked,
    * so it reveals nothing to a stranger. A new link is mailed, within the per-address resend limit.
    */
-  private async assertEmailVerified(user: User): Promise<void> {
+  private async assertEmailVerified(user: User, clientIp?: string): Promise<void> {
     const email = user.email;
     if (user.emailVerified || !email || email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)) return;
     // A disabled account gets the usual disabled answer from `issueLoginResponse`, and no mail.
@@ -344,6 +353,7 @@ export class AuthService {
       await this.assertAddressSlot(
         verifyEmailResendRedisKey(email),
         VERIFY_EMAIL_RESEND_MAX_PER_WINDOW,
+        clientIp,
       );
       void this.sendVerifyEmail(user);
     } catch (error) {
@@ -475,10 +485,21 @@ export class AuthService {
     { googleId, facebookId }: { googleId?: string; facebookId?: string } = {},
   ): Promise<User> {
     const email = normalizeEmail(profile.email);
+    // An account already bound to this Google id is the same person, whatever its email is now.
+    if (googleId) {
+      const bound = await this.userService.findByGoogleIdService(googleId);
+      if (bound) return bound;
+    }
     const [existing] = await this.userService.getUserByField({ field: 'email', value: email });
     if (existing) {
-      // An account already bound to another provider id must not be handed over to this one.
-      if (googleId && existing.googleId && existing.googleId !== googleId) {
+      // A verified account bound to another provider id must not be handed over to this one. On an
+      // unverified address the old binding was never proven either: the guard below replaces it.
+      if (
+        existing.emailVerified &&
+        googleId &&
+        existing.googleId &&
+        existing.googleId !== googleId
+      ) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
       }
       if (facebookId && existing.facebookId && existing.facebookId !== facebookId) {
@@ -504,7 +525,11 @@ export class AuthService {
         password: randomUUID(),
       });
       await this.userService.setEmailVerifiedService({ id: existing.id, emailVerified: true });
-      return this.linkProviderIds({ ...existing, emailVerified: true }, { googleId, facebookId });
+      return this.linkProviderIds(
+        // The row read above is stale: the password write cleared `mustChangePassword`.
+        { ...existing, emailVerified: true, mustChangePassword: false },
+        { googleId, facebookId },
+      );
     }
 
     await this.userService.createUserService(
@@ -516,11 +541,12 @@ export class AuthService {
         // A new social account is a TUTOR by default; an existing account keeps the role it has.
         role: 'TUTOR',
       },
-      // The provider has proven ownership of the address for both Google and Facebook.
-      { emailVerified: true },
+      // Only Google proves ownership of the address; Facebook does not say it was confirmed.
+      { emailVerified: Boolean(googleId) },
     );
     const [created] = await this.userService.getUserByField({ field: 'email', value: email });
     if (!created) throw new BadRequestException(ERROR_MESSAGES.FAILED_TO_CREATE_USER);
+    if (!googleId) await this.sendVerifyEmail(created);
     return this.linkProviderIds(created, { googleId, facebookId });
   }
 
@@ -646,7 +672,33 @@ export class AuthService {
     };
   }
 
+  /**
+   * Issues tokens after a password check. A password change, reset or deactivation that landed while
+   * the check was running (it revokes all sessions, writing a marker) wins over this sign-in.
+   */
+  private async issueCredentialLogin(
+    user: User,
+    password: string,
+    startedAt: number,
+  ): Promise<LoginResponseDto> {
+    const response = await this.issueLoginResponse(user);
+    const revokedAt = await this.redisGet(revokedAllRedisKey(user.id));
+    if (Number(revokedAt ?? 0) >= startedAt) {
+      const sid = this.jwtService.decode<{ sid: string }>(response.accessToken).sid;
+      await this.revokeSession(user.id, sid);
+      throw new UnauthorizedException(ERROR_MESSAGES.INVALID_CREDENTIALS);
+    }
+    // Upgrade a hash made with a lower cost, so its compare time matches the dummy hash.
+    if (user.password && needsRehash(user.password)) {
+      void this.userService
+        .rehashPasswordService({ id: user.id, password })
+        .catch((error: unknown) => this.logger.warn('Password rehash failed', error));
+    }
+    return response;
+  }
+
   async loginService(loginDto: LoginDto, clientIp?: string): Promise<LoginResponseDto> {
+    const startedAt = Date.now();
     const email = normalizeEmail(loginDto.email);
     const identifier = lockoutIdentifier(`email:${email}`, clientIp);
     await this.reserveLoginAttempt(identifier);
@@ -656,9 +708,9 @@ export class AuthService {
       value: email,
     });
     const user = await this.verifyCredentialsWithLockout(identifier, found, loginDto.password);
-    await this.assertEmailVerified(user);
+    await this.assertEmailVerified(user, clientIp);
 
-    return this.issueLoginResponse(user);
+    return this.issueCredentialLogin(user, loginDto.password, startedAt);
   }
 
   // TODO: login with userCode + password ...
@@ -666,6 +718,7 @@ export class AuthService {
     dto: LoginByUserCodeDto,
     clientIp?: string,
   ): Promise<LoginResponseDto> {
+    const startedAt = Date.now();
     const identifier = lockoutIdentifier(`userCode:${dto.userCode}`, clientIp);
     await this.reserveLoginAttempt(identifier);
 
@@ -676,9 +729,9 @@ export class AuthService {
 
     const found = rows.find((u) => u.role === dto.role);
     const user = await this.verifyCredentialsWithLockout(identifier, found, dto.password);
-    await this.assertEmailVerified(user);
+    await this.assertEmailVerified(user, clientIp);
 
-    return this.issueLoginResponse(user);
+    return this.issueCredentialLogin(user, dto.password, startedAt);
   }
 
   // TODO: login with google account ...
@@ -701,6 +754,7 @@ export class AuthService {
   // (userId key, 5 min TTL); the plain code exists only in the email third-service sends.
   async forgotPasswordService(
     forgotPasswordDto: ForgotPasswordDto,
+    clientIp?: string,
   ): Promise<ForgotPasswordResponseDto> {
     const email = normalizeEmail(forgotPasswordDto.email);
     const [user] = await this.userService.getUserByField({ field: 'email', value: email });
@@ -708,6 +762,7 @@ export class AuthService {
     await this.assertAddressSlot(
       forgotPasswordRateRedisKey(email),
       FORGOT_PASSWORD_MAX_REQUESTS_PER_WINDOW,
+      clientIp,
     );
     // Same response and timing whether or not the email exists: the mail goes out in the background.
     // A deactivated account or a placeholder address gets no code (no mailbox to deliver it to).
@@ -726,10 +781,33 @@ export class AuthService {
   }
 
   /** Counts one request in a window keyed by address (atomic INCR). Over the limit: 429. */
-  private async assertAddressSlot(key: string, max: number): Promise<void> {
-    const count = await this.countResetAttempt(key, RESET_PASSWORD_WINDOW_SECONDS);
-    if (count > max) {
-      throw new HttpException(ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
+  private async assertAddressSlot(key: string, max: number, clientIp?: string): Promise<void> {
+    await this.assertWithinLimit(
+      key,
+      RESET_PASSWORD_WINDOW_SECONDS,
+      max,
+      ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS,
+      clientIp,
+    );
+  }
+
+  private async assertWithinLimit(
+    key: string,
+    windowSeconds: number,
+    max: number,
+    message: string,
+    clientIp?: string,
+  ): Promise<void> {
+    const limits = clientIp
+      ? [
+          { key: `${key}:ip:${addressHash(clientIp)}`, max },
+          { key, max: max * ADDRESS_CEILING_FACTOR },
+        ]
+      : [{ key, max }];
+    for (const limit of limits) {
+      if ((await this.countResetAttempt(limit.key, windowSeconds)) > limit.max) {
+        throw new HttpException(message, HttpStatus.TOO_MANY_REQUESTS);
+      }
     }
   }
 
@@ -766,11 +844,12 @@ export class AuthService {
 
   async resetPasswordService(
     resetPasswordDto: ResetPasswordDto,
+    clientIp?: string,
   ): Promise<ResetPasswordResponseDto> {
     const email = normalizeEmail(resetPasswordDto.email);
     // Every guess is counted against the address first, known or not, so a registered and an unknown
     // address get the same limit answers (no 429 for one of them only).
-    await this.assertResetGuessAllowed(email);
+    await this.assertResetGuessAllowed(email, clientIp);
 
     const [user] = await this.userService.getUserByField({ field: 'email', value: email });
     // Unknown email, deactivated account and wrong code give the same answer, so the endpoint does
@@ -796,7 +875,9 @@ export class AuthService {
       resetPasswordOtpWindowRedisKey(user.id),
       RESET_PASSWORD_WINDOW_SECONDS,
     );
-    if (windowAttempts > RESET_PASSWORD_OTP_MAX_ATTEMPTS_PER_WINDOW) {
+    const accountCap =
+      RESET_PASSWORD_OTP_MAX_ATTEMPTS_PER_WINDOW * (clientIp ? ADDRESS_CEILING_FACTOR : 1);
+    if (windowAttempts > accountCap) {
       throw new HttpException(
         ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
         HttpStatus.TOO_MANY_REQUESTS,
@@ -847,24 +928,21 @@ export class AuthService {
   }
 
   /** Counts a reset guess against the address (5 per code lifetime, 10 per hour), known or not. */
-  private async assertResetGuessAllowed(email: string): Promise<void> {
-    const burst = await this.countResetAttempt(
+  private async assertResetGuessAllowed(email: string, clientIp?: string): Promise<void> {
+    await this.assertWithinLimit(
       resetPasswordEmailAttemptsRedisKey(email),
       RESET_PASSWORD_OTP_TTL_SECONDS,
+      RESET_PASSWORD_OTP_MAX_ATTEMPTS,
+      ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
+      clientIp,
     );
-    if (burst > RESET_PASSWORD_OTP_MAX_ATTEMPTS) {
-      throw new HttpException(
-        ERROR_MESSAGES.RESET_OTP_TOO_MANY_ATTEMPTS,
-        HttpStatus.TOO_MANY_REQUESTS,
-      );
-    }
-    const hourly = await this.countResetAttempt(
+    await this.assertWithinLimit(
       resetPasswordEmailWindowRedisKey(email),
       RESET_PASSWORD_WINDOW_SECONDS,
+      RESET_PASSWORD_OTP_MAX_ATTEMPTS_PER_WINDOW,
+      ERROR_MESSAGES.RESET_OTP_WINDOW_LOCKED,
+      clientIp,
     );
-    if (hourly > RESET_PASSWORD_OTP_MAX_ATTEMPTS_PER_WINDOW) {
-      throw new HttpException(ERROR_MESSAGES.RESET_OTP_WINDOW_LOCKED, HttpStatus.TOO_MANY_REQUESTS);
-    }
   }
 
   /** A failure the user did not cause (Redis, RabbitMQ, database), as opposed to a rejected request. */
@@ -947,7 +1025,9 @@ export class AuthService {
         !user ||
         user.role !== 'PARENT' ||
         user.email !== token.email ||
-        user.isActive === false
+        user.isActive === false ||
+        // The password was set or reset some other way after the link was mailed.
+        (token.passwordStamp !== undefined && token.passwordStamp !== passwordStamp(user.password))
       ) {
         throw new BadRequestException(ERROR_MESSAGES.INVALID_PARENT_SETUP_TOKEN);
       }
@@ -967,16 +1047,17 @@ export class AuthService {
     return { ok: true };
   }
 
-  async resendVerifyEmailService(dto: ForgotPasswordDto): Promise<ForgotPasswordResponseDto> {
+  async resendVerifyEmailService(
+    dto: ForgotPasswordDto,
+    clientIp?: string,
+  ): Promise<ForgotPasswordResponseDto> {
     const email = normalizeEmail(dto.email);
     const [user] = await this.userService.getUserByField({ field: 'email', value: email });
-    const count = await this.countResetAttempt(
+    await this.assertAddressSlot(
       verifyEmailResendRedisKey(email),
-      RESET_PASSWORD_WINDOW_SECONDS,
+      VERIFY_EMAIL_RESEND_MAX_PER_WINDOW,
+      clientIp,
     );
-    if (count > VERIFY_EMAIL_RESEND_MAX_PER_WINDOW) {
-      throw new HttpException(ERROR_MESSAGES.AUTH_TOO_MANY_REQUESTS, HttpStatus.TOO_MANY_REQUESTS);
-    }
     if (
       user &&
       user.isActive !== false &&
@@ -984,7 +1065,8 @@ export class AuthService {
       user.email &&
       !user.email.endsWith(PLACEHOLDER_EMAIL_SUFFIX)
     ) {
-      await this.sendVerifyEmail(user);
+      // In the background (it never rejects), so the response time does not reveal the account.
+      void this.sendVerifyEmail(user);
     }
     return { ok: true };
   }
@@ -1048,6 +1130,8 @@ export class AuthService {
         { count: number },
         { key: string; windowSeconds: number }
       >('redis.incr', { key, windowSeconds }, REDIS_READ_TIMEOUT_MS, 0);
+      // A missing or non-numeric count is unknown, not zero: fail closed.
+      if (!Number.isFinite(count)) throw new Error('invalid redis.incr reply');
       return count;
     } catch (error) {
       this.logger.warn('Reset code attempt counter unavailable', error);
@@ -1118,6 +1202,19 @@ export class AuthService {
       const sessionStillOpen = await this.redisGet(sessionRedisKey(payload.sub, payload.sid));
       if (!sessionStillOpen) {
         throw new UnauthorizedException(ERROR_MESSAGES.INVALID_OR_EXPIRED_REFRESH_TOKEN);
+      }
+
+      // A revoke newer than this token, even one an earlier failed refresh could not act on. `iat` has
+      // one-second precision, so a token issued in the same second as the revoke is left alone.
+      const issuedAt = (verified as { iat?: number }).iat;
+      if (issuedAt !== undefined) {
+        const marks = await Promise.all([
+          this.redisGet(revokedAllRedisKey(payload.sub)),
+          this.redisGet(revokedSessionRedisKey(payload.sub, payload.sid)),
+        ]);
+        if (marks.some((mark) => Number(mark ?? 0) >= (issuedAt + 1) * 1000)) {
+          throw new UnauthorizedException(ERROR_MESSAGES.INVALID_OR_EXPIRED_REFRESH_TOKEN);
+        }
       }
 
       const rows = await this.userService.getUserByField({

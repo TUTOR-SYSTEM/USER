@@ -19,7 +19,11 @@ env:
   IMAGE: ${{ vars.DOCKERHUB_USERNAME }}/tutor-user
 
 jobs:
+  checks:
+    uses: ./.github/workflows/ci.yaml
+
   docker:
+    needs: checks
     # Chặn chạy tay từ nhánh khác
     if: github.ref == 'refs/heads/develop'
     runs-on: ubuntu-24.04
@@ -28,6 +32,7 @@ jobs:
       contents: write # để push git tag version
     outputs:
       version: ${{ steps.version.outputs.version }}
+      digest: ${{ steps.build_push.outputs.digest }}
     steps:
       - name: Kiểm tra cấu hình
         id: config
@@ -36,7 +41,7 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          DEPLOY_KEY_B64: ${{ secrets.DEPLOY_KEY_B64 }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           # Chỉ in tên biến, không bao giờ in giá trị
@@ -54,13 +59,13 @@ jobs:
             done
           }
           check variable DOCKERHUB_USERNAME
-          check secret DOCKERHUB_TOKEN VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS
+          check secret DOCKERHUB_TOKEN VPS_HOST VPS_USER DEPLOY_KEY_B64 VPS_KNOWN_HOSTS
           if [ "$missing" -gt 0 ]; then
             echo "::error::Thiếu $missing biến cấu hình, dừng trước khi build."
             exit 1
           fi
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout
         with:
           ref: ${{ env.DEPLOY_SHA }}
@@ -74,16 +79,16 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "### Version \`$version\` (commit $DEPLOY_SHA)" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
         id: buildx
 
-      - uses: docker/login-action@v4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         id: dockerhub_login
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         id: build_push
         with:
           context: .
@@ -122,7 +127,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         id: checkout_deploy_files
         with:
           ref: ${{ env.DEPLOY_SHA }}
@@ -130,11 +135,13 @@ jobs:
       - name: Cấu hình SSH
         id: ssh_setup
         env:
-          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          DEPLOY_KEY_B64: ${{ secrets.DEPLOY_KEY_B64 }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
-          install -m 700 -d ~/.ssh
-          (umask 077; printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key)
+          mkdir -p ~/.ssh
+          echo "$DEPLOY_KEY_B64" | base64 -d > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keygen -lf ~/.ssh/deploy_key
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
 
       # VPS không cần quyền đọc repo: chỉ chép đúng 3 file cần để chạy
@@ -154,12 +161,12 @@ jobs:
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
-          APP_VERSION: ${{ needs.docker.outputs.version }}
+          IMAGE_DIGEST: ${{ needs.docker.outputs.digest }}
           VPS_PORT: ${{ secrets.VPS_PORT }}
         run: |
           rc=0
           ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes -o ConnectTimeout=15 \
-            "$VPS_USER@$VPS_HOST" "bash -s -- $IMAGE:$APP_VERSION" <<'REMOTE' || rc=$?
+            "$VPS_USER@$VPS_HOST" "bash -s -- $IMAGE@$IMAGE_DIGEST" <<'REMOTE' || rc=$?
           set -Eeuo pipefail
           step="chuyển vào thư mục repo"
           trap 'echo "::error title=Lỗi trên VPS::Lỗi ở bước: $step"' ERR
@@ -168,7 +175,7 @@ jobs:
           CI_LOG=1 SERVICE_IMAGE="$1" bash scripts/deploy.sh
           REMOTE
           if [ "$rc" -eq 255 ]; then
-            echo "::error title=Lỗi SSH::Không kết nối được VPS. Kiểm tra VPS_HOST, VPS_PORT, VPS_USER, VPS_SSH_KEY, VPS_KNOWN_HOSTS."
+            echo "::error title=Lỗi SSH::Không kết nối được VPS. Kiểm tra VPS_HOST, VPS_PORT, VPS_USER, DEPLOY_KEY_B64, VPS_KNOWN_HOSTS."
           fi
           exit "$rc"
 

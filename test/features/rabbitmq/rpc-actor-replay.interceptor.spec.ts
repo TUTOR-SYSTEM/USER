@@ -29,7 +29,7 @@ describe('RpcActorReplayInterceptor', () => {
     ).resolves.toBe('handled');
     expect(rmq.send).toHaveBeenCalledWith(
       'redis.incr',
-      { key: 'rpc-actor-replay:sig-1', windowSeconds: Math.ceil(RPC_ACTOR_MAX_AGE_MS / 1000) },
+      { key: 'rpc-actor-replay:sig-1', windowSeconds: (2 * RPC_ACTOR_MAX_AGE_MS) / 1000 + 60 },
       expect.any(Number),
       0,
     );

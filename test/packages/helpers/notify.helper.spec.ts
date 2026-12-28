@@ -13,7 +13,7 @@ describe('notifyRecipients', () => {
 
   it('sends one notification.create per unique recipient, as role SYSTEM', async () => {
     const client = makeClient();
-    await notifyRecipients(client, {
+    await notifyRecipients(client as never, {
       senderId: SENDER,
       recipients: [A, null, A, undefined, B, ''],
       type: 'STUDENT',
@@ -40,7 +40,7 @@ describe('notifyRecipients', () => {
 
   it('tags each student with its own studentId only when studentRecipients is set', async () => {
     const client = makeClient();
-    await notifyRecipients(client, {
+    await notifyRecipients(client as never, {
       senderId: SENDER,
       recipients: [A],
       type: 'SYSTEM',
@@ -50,7 +50,7 @@ describe('notifyRecipients', () => {
     });
     expect(client.send.mock.calls[0][1]).toMatchObject({ studentId: A });
 
-    await notifyRecipients(client, {
+    await notifyRecipients(client as never, {
       senderId: SENDER,
       recipients: [B],
       type: 'STUDENT',
@@ -62,14 +62,14 @@ describe('notifyRecipients', () => {
 
   it('does nothing without a sender or recipients', async () => {
     const client = makeClient();
-    await notifyRecipients(client, {
+    await notifyRecipients(client as never, {
       senderId: '',
       recipients: [A],
       type: 'SYSTEM',
       title: 't',
       content: 'c',
     });
-    await notifyRecipients(client, {
+    await notifyRecipients(client as never, {
       senderId: SENDER,
       recipients: [null],
       type: 'SYSTEM',
@@ -82,7 +82,7 @@ describe('notifyRecipients', () => {
   it('never throws when a send fails', async () => {
     const client = makeClient(() => Promise.reject(new Error('rmq down')));
     await expect(
-      notifyRecipients(client, {
+      notifyRecipients(client as never, {
         senderId: SENDER,
         recipients: [A, B],
         type: 'SYSTEM',

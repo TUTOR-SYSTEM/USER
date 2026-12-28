@@ -7,6 +7,7 @@ import type { JwtGuardUser } from 'src/packages/guards/jwt-auth.guard';
 
 const ADMIN_ACTOR = { id: '55555555-5555-4555-8555-555555555555', role: 'ADMIN' as const };
 const TUTOR: JwtGuardUser = {
+  sid: 'sid-1',
   id: '22222222-2222-4222-8222-222222222222',
   email: 'tutor@example.com',
   typ: 'access',
@@ -88,6 +89,7 @@ describe('StudentService.create — account-created mails', () => {
     expect(JSON.parse(setToken?.[1].value)).toEqual({
       userId: expect.any(String),
       email: 'parent@x.dev',
+      passwordStamp: expect.any(String),
     });
     expect(setToken?.[1].ttlSeconds).toBe(7 * 24 * 60 * 60);
   });

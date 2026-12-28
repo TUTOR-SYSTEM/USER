@@ -35,7 +35,12 @@ export function verifyRpcActorSignature(
   secret: string | undefined,
   now: number = Date.now(),
 ): boolean {
-  if (!secret || !input.actorSig || typeof input.actorSigTs !== 'number') return false;
+  // Strings only: `Buffer.from` also accepts byte arrays, which would verify while skipping every
+  // `typeof actorSig === 'string'` check made elsewhere (binding, replay).
+  if (!secret || typeof input.actorSig !== 'string' || !input.actorSig) return false;
+  if (typeof input.actorSigTs !== 'number') return false;
+  const fields = [input.actorId, input.actorRole, input.actorSid];
+  if (fields.some((field) => field !== undefined && typeof field !== 'string')) return false;
   if (Math.abs(now - input.actorSigTs) > RPC_ACTOR_MAX_AGE_MS) return false;
   const expected = computeRpcActorSignature(
     {

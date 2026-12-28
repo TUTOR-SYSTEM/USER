@@ -26,7 +26,11 @@ export class RpcActorBindingInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     if (context.getType() !== 'rpc') return next.handle();
     const data = context.switchToRpc().getData<{ actorSig?: unknown } | undefined>();
-    if (typeof data?.actorSig !== 'string') return next.handle();
+    if (data?.actorSig === undefined) return next.handle();
+    // A signature of any other type is a forgery attempt, never "unsigned".
+    if (typeof data.actorSig !== 'string') {
+      throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
+    }
     const pattern = context.switchToRpc().getContext<RmqContext>().getPattern();
     // S-04: tutor-service only calls the two link patterns; everything else is the gateway's.
     const peers: RpcService[] = TUTOR_PATTERNS.has(pattern) ? ['gateway', 'tutor'] : ['gateway'];

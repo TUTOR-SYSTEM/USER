@@ -17,6 +17,8 @@ import { HttpExceptionFilter, RpcExceptionFilter } from '@packages/filters';
 import { TraceContextInterceptor } from '@packages/interceptor';
 import { MicroserviceOptions } from '@nestjs/microservices';
 import { RmqProducer } from './features/rabbitmq/rmq.producer';
+import { RmqAckInterceptor } from './features/rabbitmq/rmq-ack.interceptor';
+import { RmqListenerState } from './features/rabbitmq/rmq-listener-state';
 import { RpcActorBindingInterceptor } from './features/rabbitmq/rpc-actor-binding.interceptor';
 import { RpcActorReplayInterceptor } from './features/rabbitmq/rpc-actor-replay.interceptor';
 import { RpcMustChangePasswordInterceptor } from './features/rabbitmq/rpc-must-change-password.interceptor';
@@ -66,6 +68,7 @@ async function bootstrap() {
         urls: [rabbitMqUrlOrLocalDefault()],
         queue: process.env.USER_QUEUE ?? 'user_queue',
         queueOptions: { durable: true },
+        noAck: false,
         prefetchCount: 10,
       },
       ['gateway', 'tutor'],
@@ -80,6 +83,8 @@ async function bootstrap() {
   // handler — see [[rmq-rpc-plumbing]] memory.
   // The replay guard runs after the trace context is open, so its rejections are traced too (#5).
   rmqMicroservice.useGlobalInterceptors(
+    // Outermost: acks whatever the outcome.
+    new RmqAckInterceptor(),
     new TraceContextInterceptor(),
     // Binding first: a tampered envelope is refused before it can burn the genuine signature.
     new RpcActorBindingInterceptor(),
@@ -89,7 +94,8 @@ async function bootstrap() {
   // Only the configured browser origins may call this service cross-origin. No wildcard: with
   // credentials enabled, reflecting every origin would let any site read authenticated responses.
   const corsOrigins = resolveCorsOrigins(
-    process.env.CORS_ALLOWED_ORIGINS ?? process.env.CORS_ORIGIN ?? '',
+    // `||`, not `??`: compose sets the variable to '' when it is not configured.
+    process.env.CORS_ALLOWED_ORIGINS?.trim() || process.env.CORS_ORIGIN?.trim() || '',
   );
   app.enableCors({ origin: corsOrigins.length > 0 ? corsOrigins : false, credentials: true });
   // Standard security headers (no MIME sniffing, frame denial, HSTS, no X-Powered-By, ...). CSP is
@@ -145,12 +151,13 @@ async function bootstrap() {
   // background after `listen()`; a connection failure is logged instead of aborting bootstrap.
   void app
     .startAllMicroservices()
-    .then(() =>
+    .then(() => {
+      RmqListenerState.bound = true;
       Logger.log(
         `[USER] RabbitMQ listener bound (queue "${process.env.USER_QUEUE ?? 'user_queue'}")`,
         'Bootstrap',
-      ),
-    )
+      );
+    })
     .catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       const stack = error instanceof Error ? error.stack : undefined;
