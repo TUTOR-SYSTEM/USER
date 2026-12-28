@@ -9,7 +9,7 @@
 
 1. Có Docker Engine, Compose plugin và user deploy thuộc nhóm `docker`.
 2. Hạ tầng postgres/redis/rabbitmq (repo gateway) đang chạy, mạng `tutor-app` đã tồn tại.
-3. Tạo `~/tutor/user/docker.env` chứa biến môi trường của service. Workflow chỉ chép `docker-compose.yml` và `scripts/deploy.sh`.
+3. Tạo `~/tutor/docker.env` chứa biến môi trường của service (nguồn duy nhất). Lần deploy đầu, `scripts/deploy.sh` chép file này sang `~/tutor/user/docker.env` một lần; sau đó file trong `~/tutor/user` được giữ nguyên và không bị ghi đè. Muốn đổi biến thì sửa trực tiếp file đó trên VPS. Workflow chỉ chép `docker-compose.yml`, `scripts/deploy.sh` và `scripts/check-env.mjs`.
 4. Repo Docker Hub riêng tư: chạy `docker login` bằng user deploy với token chỉ đọc.
 
 ### GitHub (Settings → Secrets and variables → Actions)
