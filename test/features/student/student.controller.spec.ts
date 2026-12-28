@@ -14,6 +14,7 @@ import { StudentService } from 'src/features/student/student.service';
 import type { JwtGuardUser } from 'src/packages/guards/jwt-auth.guard';
 
 const TUTOR: JwtGuardUser = {
+  sid: 'sid-1',
   id: '22222222-2222-4222-8222-222222222222',
   email: 'tutor@example.com',
   typ: 'access',

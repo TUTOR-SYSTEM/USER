@@ -36,7 +36,7 @@ describe('StudentRepository', () => {
         parentId: null,
         tutorId: null,
       };
-      await expect(repo.createStudent(data)).resolves.toBe(row);
+      await expect(repo.createStudent(data as never)).resolves.toBe(row);
       expect(db.user.create).toHaveBeenCalledWith({ data: { ...data, role: 'STUDENT' } });
     });
 
@@ -44,7 +44,7 @@ describe('StudentRepository', () => {
       const { repo, db } = await build();
       db.user.create.mockResolvedValue({ id: PARENT_ID });
       await expect(
-        repo.createParent({
+        repo.createParent(<never>{
           id: PARENT_ID,
           email: '',
           password: 'h',
@@ -94,7 +94,10 @@ describe('StudentRepository', () => {
         parent: { id: PARENT_ID, role: 'PARENT' },
         tutor: null,
       });
-      expect(db.user.findUnique).toHaveBeenCalledWith({ where: { id: PARENT_ID } });
+      expect(db.user.findUnique).toHaveBeenCalledWith({
+        where: { id: PARENT_ID },
+        select: expect.not.objectContaining({ password: true }),
+      });
     });
 
     it('loads the managing tutor with a summary select (never the password)', async () => {
@@ -208,7 +211,11 @@ describe('StudentRepository', () => {
         pagination: { total: 23, page: 2, limit: 10, totalPages: 3 },
       });
       expect(db.user.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ take: 10, skip: 10, orderBy: { createdAt: 'desc' } }),
+        expect.objectContaining({
+          take: 10,
+          skip: 10,
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        }),
       );
     });
 

@@ -218,13 +218,38 @@ export class StudentRepository {
     if (!row) return null;
 
     const parent = row.parentId
-      ? await this.db.user.findUnique({ where: { id: row.parentId } })
+      ? await this.db.user.findUnique({ where: { id: row.parentId }, select: parentSelect })
       : null;
     const tutor = row.tutorId
       ? await this.db.user.findUnique({ where: { id: row.tutorId }, select: tutorSummarySelect })
       : null;
 
     return { ...row, parent, tutor };
+  }
+
+  /**
+   * After a student changes tutor, the parent follows: `parent.tutorId` moves to the new tutor once
+   * the old one manages none of the parent's children, so the old tutor loses access to them.
+   */
+  async syncParentTutor({ studentId }: { studentId: string }) {
+    const student = await this.db.user.findUnique({
+      where: { id: studentId },
+      select: { parentId: true, tutorId: true },
+    });
+    if (!student?.parentId) return;
+    const parent = await this.db.user.findUnique({
+      where: { id: student.parentId },
+      select: { tutorId: true },
+    });
+    if (!parent?.tutorId || parent.tutorId === student.tutorId) return;
+    const stillManaged = await this.db.user.count({
+      where: { role: 'STUDENT', parentId: student.parentId, tutorId: parent.tutorId },
+    });
+    if (stillManaged > 0) return;
+    await this.db.user.updateMany({
+      where: { id: student.parentId, role: 'PARENT' },
+      data: { tutorId: student.tutorId, updatedAt: new Date() },
+    });
   }
 
   async update({ id, data }: { id: string; data: Prisma.UserUncheckedUpdateManyInput }) {
@@ -413,7 +438,7 @@ export class StudentRepository {
       this.db.user.findMany({
         where,
         select: studentListSelect,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: limit,
         skip: offset,
       }),

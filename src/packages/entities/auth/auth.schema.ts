@@ -39,7 +39,9 @@ export const emailFieldSchema = z
   .string({ message: AUTH_MESSAGES.EMAIL_REQUIRED })
   .trim()
   .min(1, { message: AUTH_MESSAGES.EMAIL_REQUIRED })
-  .email({ message: AUTH_MESSAGES.EMAIL_INVALID });
+  .email({ message: AUTH_MESSAGES.EMAIL_INVALID })
+  // `users.email` is VarChar(255); 254 is the longest deliverable address.
+  .max(254, { message: AUTH_MESSAGES.EMAIL_INVALID });
 
 export const registerSchema = z.object({
   email: emailFieldSchema,

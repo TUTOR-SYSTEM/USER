@@ -12,3 +12,4 @@ const client = new Client({
 
 await client.connect();
 console.log('Connected');
+await client.end();

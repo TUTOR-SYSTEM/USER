@@ -33,6 +33,10 @@ function assertSafeToRecreate(url: string): void {
   if (process.env.NODE_ENV === 'production') {
     throw new Error('recreate-db refuses to run when NODE_ENV=production');
   }
+  const host = new URL(url).hostname;
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(host)) {
+    throw new Error(`recreate-db only runs against a local database, not ${host}`);
+  }
   const dbName = databaseName(url);
   const confirmArg = process.argv.find((arg) => arg.startsWith('--confirm='));
   const confirmed = confirmArg?.slice('--confirm='.length);
@@ -78,6 +82,8 @@ async function main(): Promise<void> {
   console.log('\nPushing schema via prisma…');
   execSync('bun x prisma db push --accept-data-loss', {
     stdio: 'inherit',
+    // Exactly the database that was just emptied.
+    env: { ...process.env, DATABASE_URL: url },
   });
 
   // Seed users

@@ -66,7 +66,7 @@ describe('sendParentLinkedMail (S5)', () => {
 
   it('sends email.sendParentLinked with no password field', async () => {
     const send = jest.fn().mockResolvedValue({ id: 'm2' });
-    await sendParentLinkedMail({ send } as unknown as AccountMailClient, {
+    await sendParentLinkedMail({ send } as unknown as AccountMailClient, <never>{
       userId: input.userId,
       email: input.email,
       displayName: input.displayName,
@@ -81,7 +81,7 @@ describe('sendParentLinkedMail (S5)', () => {
 
   it('skips placeholder addresses', async () => {
     const send = jest.fn();
-    await sendParentLinkedMail({ send } as unknown as AccountMailClient, {
+    await sendParentLinkedMail({ send } as unknown as AccountMailClient, <never>{
       userId: input.userId,
       email: 'lan.nguyen@no-email.local',
       displayName: 'Lan',

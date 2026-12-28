@@ -34,7 +34,7 @@ describe('mustChangePassword on staff-created accounts and self-service change',
   it.each([
     ['STUDENT', true],
     ['TUTOR', true],
-    ['PARENT', false],
+    ['PARENT', true],
   ])('actor-created %s sets mustChangePassword=%s', async (role, expected) => {
     await service.createUserService({ ...base, role, password: 'Plain-1234' } as never, {
       sendCredentials: true,

@@ -95,6 +95,22 @@ function peerOf(pattern: string): RpcService {
   throw new Error(`no RPC key between user and ${target} (pattern ${pattern})`);
 }
 
+/** Broker connection errors embed the AMQP URL with its user and password. */
+export function redactConnectionSecrets(text: string): string {
+  return text.replace(/(amqps?:\/\/)[^\s"'/@]+@/gi, '$1***@');
+}
+
+/** A slow `email.*` can time out here and still be delivered: repeating it sends a second mail. */
+const isRepeatUnsafe = (pattern: string, timedOut: boolean): boolean =>
+  timedOut && pattern.startsWith('email.');
+
+/** The responder answered and refused: asking again cannot change that. */
+function isRpcBusinessError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || error instanceof Error) return false;
+  const status = (error as { statusCode?: unknown }).statusCode;
+  return typeof status === 'number' && status >= 400 && status < 500;
+}
+
 interface RpcErrorPayload {
   statusCode?: number;
   message?: string | string[];
@@ -225,19 +241,27 @@ export class RmqProducer implements OnModuleDestroy {
         const attemptDuration = Date.now() - attemptStartTime;
         const totalDuration = Date.now() - totalStartTime;
         const isTimeout = error instanceof Error && error.name === 'TimeoutError';
-        const errorMessage = error instanceof Error ? error.message : JSON.stringify(error);
+        const errorMessage = redactConnectionSecrets(
+          error instanceof Error ? error.message : JSON.stringify(error),
+        );
 
         this.logger.warn(
           `[SEND-ATTEMPT-FAILED] ${pattern} correlationId=${correlationId} traceId=${traceId} attempt=${attempt} attemptDuration=${attemptDuration}ms totalDuration=${totalDuration}ms isTimeout=${isTimeout} error=${errorMessage}`,
         );
 
-        if (attempt === maxRetries + 1) {
+        if (
+          attempt === maxRetries + 1 ||
+          isRpcBusinessError(error) ||
+          isRepeatUnsafe(pattern, isTimeout)
+        ) {
           const payload = toRpcErrorPayload(error);
           this.logger.error(
-            `[SEND-FAILED] ${pattern} correlationId=${correlationId} traceId=${traceId} attempts=${attempt} totalDuration=${totalDuration}ms error=${
-              payload.detail ??
-              (Array.isArray(payload.message) ? payload.message.join(', ') : payload.message)
-            }`,
+            `[SEND-FAILED] ${pattern} correlationId=${correlationId} traceId=${traceId} attempts=${attempt} totalDuration=${totalDuration}ms error=${redactConnectionSecrets(
+              String(
+                payload.detail ??
+                  (Array.isArray(payload.message) ? payload.message.join(', ') : payload.message),
+              ),
+            )}`,
           );
 
           throw new HttpException(

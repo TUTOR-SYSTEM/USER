@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/database.module';
 import type { Prisma } from '../../generated/prisma/client';
 import { MAX_SEARCH_TOKENS, type JwtUserRole } from '@packages/helpers';
+import { countOwnedTeachingRows } from '../../database/teaching-rows';
 
 /** A managed account handled by the admin module. */
 export type ManagedRole = Extract<JwtUserRole, 'TUTOR' | 'STUDENT' | 'PARENT'>;
@@ -154,29 +155,48 @@ export class AdminRepository {
     return this.db.user.findUnique({ where: { id }, select: publicColumns });
   }
 
-  /** Students pointing at `id` as their tutor or parent (cascade-deleted with it; blocks deletion). */
-  async countLinkedUsers(id: string): Promise<number> {
-    return this.db.user.count({
-      where: { role: 'STUDENT', OR: [{ tutorId: id }, { parentId: id }] },
+  /** See `StudentRepository.syncParentTutor`: the parent follows a transferred student. */
+  async syncParentTutor(studentId: string) {
+    const select = { parentId: true, tutorId: true } as const;
+    const student = await this.db.user.findUnique({ where: { id: studentId }, select });
+    if (!student?.parentId) return;
+    const parent = await this.db.user.findUnique({ where: { id: student.parentId }, select });
+    if (!parent?.tutorId || parent.tutorId === student.tutorId) return;
+    const stillManaged = await this.db.user.count({
+      where: { role: 'STUDENT', parentId: student.parentId, tutorId: parent.tutorId },
+    });
+    if (stillManaged > 0) return;
+    await this.db.user.updateMany({
+      where: { id: student.parentId, role: 'PARENT' },
+      data: { tutorId: student.tutorId, updatedAt: new Date() },
     });
   }
 
   /**
-   * Clears `tutor_id` on non-student accounts (e.g. parents linked through tutor-link) that point
-   * at `tutorId`, so deleting the tutor does not cascade-delete them. Students are never touched.
+   * Deletes a managed account. The row is locked `FOR UPDATE` first: a concurrent insert or update
+   * that references it has to wait, so nothing can be linked between the check and the delete.
+   * `conflict` when students, classes or curriculums would be cascade-deleted with it. Parents that
+   * point at a tutor are detached so they survive.
    */
-  async unlinkNonStudentsFromTutor(tutorId: string) {
-    return this.db.user.updateMany({
-      where: { tutorId, role: { not: 'STUDENT' } },
-      data: { tutorId: null, updatedAt: new Date() },
-    });
-  }
-
   async deleteByIdAndRole(id: string, role: ManagedRole) {
-    const row = await this.db.user.findFirst({ where: { id, role }, select: { id: true } });
-    if (!row) return null;
-    await this.db.user.deleteMany({ where: { id, role } });
-    return row;
+    return this.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM users WHERE id = ${id}::uuid FOR UPDATE`;
+      const row = await tx.user.findFirst({ where: { id, role }, select: { id: true } });
+      if (!row) return null;
+      const students = await tx.user.count({
+        where: { role: 'STUDENT', OR: [{ tutorId: id }, { parentId: id }] },
+      });
+      if (students > 0) return { conflict: true as const };
+      if (role === 'TUTOR') {
+        if ((await countOwnedTeachingRows(tx, id)) > 0) return { conflict: true as const };
+        await tx.user.updateMany({
+          where: { tutorId: id, role: { not: 'STUDENT' } },
+          data: { tutorId: null, updatedAt: new Date() },
+        });
+      }
+      await tx.user.deleteMany({ where: { id, role } });
+      return { conflict: false as const };
+    });
   }
 
   async list({ role, page, limit, search, isActive }: ListParams) {
@@ -210,7 +230,7 @@ export class AdminRepository {
       this.db.user.findMany({
         where,
         select: publicColumns,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take: limit,
         skip: (page - 1) * limit,
       }),

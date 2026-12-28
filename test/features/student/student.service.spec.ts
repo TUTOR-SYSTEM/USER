@@ -25,6 +25,7 @@ const mockedHashData = hashData as jest.Mock;
 const mockedRandomPassword = generateRandomPassword as jest.Mock;
 
 const TUTOR: JwtGuardUser = {
+  sid: 'sid-1',
   id: '22222222-2222-4222-8222-222222222222',
   email: 'tutor@example.com',
   typ: 'access',
@@ -1426,7 +1427,7 @@ describe('StudentService', () => {
       expect(repo.update).not.toHaveBeenCalled();
     });
 
-    it('surfaces a failed transaction and does not revoke sessions for a write that never landed', async () => {
+    it('surfaces a failed transaction after the sessions were already revoked (revoke-first)', async () => {
       repo.findById.mockResolvedValue({
         id: STUDENT_ID,
         parentId: PARENT_ID,
@@ -1438,7 +1439,8 @@ describe('StudentService', () => {
       await expect(
         service.update(STUDENT_ID, { parentEmail: 'new@example.com' } as never, ADMIN_ACTOR),
       ).rejects.toThrow('db down');
-      expect(rmq.send).not.toHaveBeenCalledWith('redis.delByPrefix', expect.anything());
+      // Signed out but unchanged is safe; changed but still signed in would not be.
+      expect(rmq.send).toHaveBeenCalledWith('redis.delByPrefix', expect.anything());
     });
 
     it('refuses a student email that is already taken, before the insert', async () => {

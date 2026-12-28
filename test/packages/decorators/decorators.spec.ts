@@ -21,13 +21,13 @@ describe('currentUserFactory (@CurrentUser)', () => {
   });
 
   it('returns a single claim when a key is requested', () => {
-    expect(currentUserFactory('role', httpCtx({ user: USER }))).toBe('TUTOR');
-    expect(currentUserFactory('id', httpCtx({ user: USER }))).toBe('u-1');
+    expect(currentUserFactory('role' as never, httpCtx({ user: USER }))).toBe('TUTOR');
+    expect(currentUserFactory('id' as never, httpCtx({ user: USER }))).toBe('u-1');
   });
 
   it('returns undefined when the request carries no user (guard did not run)', () => {
     expect(currentUserFactory(undefined, httpCtx({}))).toBeUndefined();
-    expect(currentUserFactory('id', httpCtx({}))).toBeUndefined();
+    expect(currentUserFactory('id' as never, httpCtx({}))).toBeUndefined();
   });
 });
 

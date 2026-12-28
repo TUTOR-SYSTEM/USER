@@ -1,4 +1,5 @@
 export * from './hashingData.helper';
+export * from './visible-email.helper';
 export * from './jwt.helper';
 export * from './queryList.helper';
 export * from './generate.helper';

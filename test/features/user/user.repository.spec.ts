@@ -124,7 +124,7 @@ describe('UserRepository', () => {
       expect(db.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { role: 'ADMIN' },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 10,
           skip: 20,
         }),

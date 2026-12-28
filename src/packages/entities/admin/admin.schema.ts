@@ -1,5 +1,14 @@
 import { z } from 'zod';
 import { managedPasswordSchema } from '../auth/password.schema';
+import { userCodeSchema } from '../auth/user-code.schema';
+
+/** `users.subjects` is one VarChar(255) holding the list joined with ', '. */
+const subjectsSchema = z
+  .array(z.string().trim().min(1, { message: 'Subject must not be empty' }))
+  .max(20, { message: 'At most 20 subjects allowed' })
+  .refine((list) => list.join(', ').length <= 255, {
+    message: 'Subjects must be at most 255 characters in total',
+  });
 
 /**
  * Admin-managed accounts (TUTOR / STUDENT).
@@ -12,7 +21,7 @@ import { managedPasswordSchema } from '../auth/password.schema';
 /** Create a parent account — email OR phone is required (email omitted → placeholder address). */
 export const createParentSchema = z
   .object({
-    email: z.string().trim().email({ message: 'Invalid email address' }).optional(),
+    email: z.string().trim().email({ message: 'Invalid email address' }).max(254).optional(),
     firstName: z
       .string({ message: 'First name is required' })
       .trim()
@@ -45,7 +54,8 @@ export const createManagedUserSchema = z
       .string({ message: 'Email is required' })
       .trim()
       .min(1, { message: 'Email is required' })
-      .email({ message: 'Invalid email address' }),
+      .email({ message: 'Invalid email address' })
+      .max(254),
     username: z
       .string()
       .trim()
@@ -68,10 +78,7 @@ export const createManagedUserSchema = z
     gender: z.enum(['MALE', 'FEMALE', 'OTHER']).optional(),
     dateOfBirth: z.coerce.date().optional(),
     school: z.string().max(255, { message: 'School must be at most 255 characters' }).optional(),
-    subjects: z
-      .array(z.string().trim().min(1, { message: 'Subject must not be empty' }))
-      .max(20, { message: 'At most 20 subjects allowed' })
-      .optional(),
+    subjects: subjectsSchema.optional(),
     description: z
       .string()
       .max(5000, { message: 'Description must be at most 5000 characters' })
@@ -83,7 +90,7 @@ export const createManagedUserSchema = z
 /** Update a tutor or student account — every field optional, no password here. */
 export const updateManagedUserSchema = z
   .object({
-    email: z.string().trim().email({ message: 'Invalid email address' }).optional(),
+    email: z.string().trim().email({ message: 'Invalid email address' }).max(254).optional(),
     username: z.string().trim().min(1).max(50).optional(),
     firstName: z.string().trim().min(2).max(100).optional(),
     lastName: z.string().trim().min(2).max(100).optional(),
@@ -91,11 +98,7 @@ export const updateManagedUserSchema = z
     gender: z.enum(['MALE', 'FEMALE', 'OTHER']).nullable().optional(),
     dateOfBirth: z.coerce.date().nullable().optional(),
     school: z.string().max(255).nullable().optional(),
-    subjects: z
-      .array(z.string().trim().min(1, { message: 'Subject must not be empty' }))
-      .max(20, { message: 'At most 20 subjects allowed' })
-      .nullable()
-      .optional(),
+    subjects: subjectsSchema.nullable().optional(),
     description: z.string().max(5000).nullable().optional(),
     avatar: z
       .string()
@@ -116,7 +119,7 @@ export const updateManagedUserSchema = z
  * never leaks student-only fields onto `/admin/updateTutor/:id`.
  */
 export const updateManagedStudentSchema = updateManagedUserSchema.extend({
-  userCode: z.string().max(6, { message: 'User code must be at most 6 characters' }).optional(),
+  userCode: userCodeSchema.optional(),
   address: z.string().nullable().optional(),
   district: z.string().max(30).nullable().optional(),
   province: z.string().max(30).nullable().optional(),

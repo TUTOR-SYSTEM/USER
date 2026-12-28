@@ -111,6 +111,8 @@ describe('AuthService', () => {
       updateUserPasswordService: jest.fn().mockResolvedValue({}),
       setEmailVerifiedService: jest.fn().mockResolvedValue({ id: USER_ID, emailVerified: true }),
       linkGoogleIdService: jest.fn().mockResolvedValue({}),
+      findByGoogleIdService: jest.fn().mockResolvedValue(undefined),
+      rehashPasswordService: jest.fn().mockResolvedValue(undefined),
       linkFacebookIdService: jest.fn().mockResolvedValue({}),
     };
     const config = { get: (key: string) => env[key] } as unknown as ConfigService;
@@ -762,7 +764,7 @@ describe('AuthService', () => {
 
     it('refuses an account already bound to a different Google id, without touching the password', async () => {
       userService.getUserByField.mockResolvedValueOnce([
-        user({ emailVerified: false, googleId: 'google-other' }),
+        user({ emailVerified: true, googleId: 'google-other' }),
       ]);
       await expect(
         service.googleLoginService({
@@ -774,6 +776,26 @@ describe('AuthService', () => {
       ).rejects.toMatchObject({ message: ERROR_MESSAGES.INVALID_CREDENTIALS });
       expect(userService.updateUserPasswordService).not.toHaveBeenCalled();
       expect(userService.linkGoogleIdService).not.toHaveBeenCalled();
+    });
+
+    it('replaces an unproven binding on an unverified address: the mailbox owner wins', async () => {
+      userService.getUserByField.mockResolvedValueOnce([
+        user({ emailVerified: false, googleId: 'google-other', mustChangePassword: true }),
+      ]);
+
+      const result = await service.googleLoginService({
+        email: 'student@example.test',
+        firstName: 'A',
+        lastName: 'B',
+        googleId: 'google-sub-4',
+      } as never);
+
+      expect(userService.updateUserPasswordService).toHaveBeenCalled();
+      expect(userService.linkGoogleIdService).toHaveBeenCalledWith(
+        expect.objectContaining({ googleId: 'google-sub-4' }),
+      );
+      // The password write cleared the flag, so the new session must not carry it.
+      expect(result.user.mustChangePassword).toBe(false);
     });
   });
   describe('setupParentPasswordService (S5 follow-up)', () => {

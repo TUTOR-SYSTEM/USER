@@ -118,34 +118,38 @@ describe('AdminRepository', () => {
       expect(db.user.findUnique).not.toHaveBeenCalled();
     });
 
-    it('deleteByIdAndRole returns the deleted id, or null when nothing matched', async () => {
+    it('deleteByIdAndRole locks the row, then deletes it; null when nothing matched', async () => {
       const { repo, db } = await build();
+      const tx = { ...db, $queryRaw: jest.fn().mockResolvedValue([{ n: 0 }]) };
+      (db as unknown as Record<string, unknown>).$transaction = jest.fn(
+        (run: (client: typeof tx) => unknown) => run(tx),
+      );
       db.user.findFirst.mockResolvedValueOnce({ id: ID }).mockResolvedValueOnce(null);
-      db.user.deleteMany.mockResolvedValue({ count: 1 });
-      await expect(repo.deleteByIdAndRole(ID, 'TUTOR')).resolves.toEqual({ id: ID });
+      db.user.count.mockResolvedValue(0);
+      await expect(repo.deleteByIdAndRole(ID, 'TUTOR')).resolves.toEqual({ conflict: false });
+      expect(db.user.updateMany).toHaveBeenCalledWith({
+        where: { tutorId: ID, role: { not: 'STUDENT' } },
+        data: { tutorId: null, updatedAt: expect.any(Date) },
+      });
       expect(db.user.deleteMany).toHaveBeenCalledWith({ where: { id: ID, role: 'TUTOR' } });
       db.user.deleteMany.mockClear();
       await expect(repo.deleteByIdAndRole(ID, 'TUTOR')).resolves.toBeNull();
       expect(db.user.deleteMany).not.toHaveBeenCalled();
     });
 
-    it('countLinkedUsers counts students pointing at the id as tutor or parent', async () => {
+    it.each([
+      ['linked students', 1, 0],
+      ['classes or curriculums', 0, 2],
+    ])('deleteByIdAndRole refuses a tutor with %s', async (_label, students, owned) => {
       const { repo, db } = await build();
-      db.user.count.mockResolvedValue(2);
-      await expect(repo.countLinkedUsers(ID)).resolves.toBe(2);
-      expect(db.user.count).toHaveBeenCalledWith({
-        where: { role: 'STUDENT', OR: [{ tutorId: ID }, { parentId: ID }] },
-      });
-    });
-
-    it('unlinkNonStudentsFromTutor clears tutorId on non-student accounts only', async () => {
-      const { repo, db } = await build();
-      db.user.updateMany.mockResolvedValue({ count: 1 });
-      await repo.unlinkNonStudentsFromTutor(ID);
-      expect(db.user.updateMany).toHaveBeenCalledWith({
-        where: { tutorId: ID, role: { not: 'STUDENT' } },
-        data: { tutorId: null, updatedAt: expect.any(Date) },
-      });
+      const tx = { ...db, $queryRaw: jest.fn().mockResolvedValue([{ n: owned }]) };
+      (db as unknown as Record<string, unknown>).$transaction = jest.fn(
+        (run: (client: typeof tx) => unknown) => run(tx),
+      );
+      db.user.findFirst.mockResolvedValue({ id: ID });
+      db.user.count.mockResolvedValue(students);
+      await expect(repo.deleteByIdAndRole(ID, 'TUTOR')).resolves.toEqual({ conflict: true });
+      expect(db.user.deleteMany).not.toHaveBeenCalled();
     });
   });
 
@@ -161,7 +165,7 @@ describe('AdminRepository', () => {
       expect(db.user.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { role: 'STUDENT' },
-          orderBy: { createdAt: 'desc' },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: 10,
           skip: 10,
         }),

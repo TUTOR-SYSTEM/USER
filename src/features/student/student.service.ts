@@ -36,19 +36,17 @@ import {
   pickFreeUsername,
   revokeAllUserSessions,
   usernameBase,
+  visibleEmail,
+  withVisibleEmail,
 } from '@packages/helpers';
 import { RmqProducer } from '../rabbitmq/rmq.producer';
 import { randomUUID } from 'node:crypto';
 import {
   PARENT_SETUP_TTL_SECONDS,
   parentSetupRedisKey,
+  passwordStamp,
   type ParentSetupToken,
 } from '@packages/helpers/parent-setup.helper';
-
-/** Placeholder address given to accounts created without an email; never shown as a real email. */
-const PLACEHOLDER_EMAIL_SUFFIX = '@no-email.local';
-const visibleEmail = (email: string | null | undefined): string | null =>
-  !email || email.endsWith(PLACEHOLDER_EMAIL_SUFFIX) ? null : email;
 
 /** Response shape never carries the password hash (repository `.returning()` returns full rows). */
 function omitPassword<T extends { password?: unknown }>(row: T): Omit<T, 'password'> {
@@ -75,7 +73,7 @@ function toTutorSummary(
     firstName: tutor.firstName,
     lastName: tutor.lastName,
     userCode: tutor.userCode,
-    email: tutor.email,
+    email: visibleEmail(tutor.email),
     phone: tutor.phone,
     avatar: tutor.avatar,
   };
@@ -231,8 +229,11 @@ export class StudentService {
     const studentPassword = dto.password ?? generateRandomPassword();
 
     // Checked before the insert: a taken address gets the generic answer, not a raw unique-key error.
-    if (dto.email && (await this.repo.findUserByEmail({ email: dto.email }))) {
-      throw new BadRequestException(ERROR_MESSAGES.ACCOUNT_ALREADY_EXISTS);
+    if (dto.email) {
+      await this.assertParentEmailCheckAllowed(actor);
+      if (await this.repo.findUserByEmail({ email: dto.email })) {
+        throw new BadRequestException(ERROR_MESSAGES.ACCOUNT_ALREADY_EXISTS);
+      }
     }
 
     // 3. Prepare the new PARENT first (when parent info was submitted), so the student's username
@@ -296,6 +297,7 @@ export class StudentService {
         id: newParent.id,
         email: newParent.email,
         firstName: newParent.firstName,
+        password: newParent.password,
       });
     }
     await sendAccountCreatedMail(this.rmqProducer, {
@@ -334,7 +336,7 @@ export class StudentService {
       }),
     ]);
 
-    return omitPassword(student);
+    return withVisibleEmail(omitPassword(student));
   }
 
   /** Duplicate parent email → 400 with `errors[]` so the FE can mark the parent email input. */
@@ -356,7 +358,12 @@ export class StudentService {
    * Issues a one-time "set your password" link for a new parent (7 days, Redis `parent-setup:`)
    * and mails it. Best-effort: the rows are already written, so a failure only skips the mail.
    */
-  private async sendParentSetupLink(parent: { id: string; email: string; firstName: string }) {
+  private async sendParentSetupLink(parent: {
+    id: string;
+    email: string;
+    firstName: string;
+    password: string;
+  }) {
     try {
       const setupToken = randomUUID();
       await this.rmqProducer.send('redis.set', {
@@ -364,6 +371,7 @@ export class StudentService {
         value: JSON.stringify({
           userId: parent.id,
           email: parent.email,
+          passwordStamp: passwordStamp(parent.password),
         } satisfies ParentSetupToken),
         ttlSeconds: PARENT_SETUP_TTL_SECONDS,
       });
@@ -426,10 +434,12 @@ export class StudentService {
     if (!email) return null;
     const existing = await this.repo.findUserByEmail({ email });
     if (!existing) return null;
-    const usable =
-      existing.role === 'PARENT' &&
-      (actor.role === 'ADMIN' || existing.tutorId === managingTutorId);
-    if (!usable) throw this.parentEmailTaken();
+    if (existing.role !== 'PARENT') throw this.parentEmailTaken();
+    if (actor.role === 'ADMIN' || existing.tutorId === managingTutorId) return { id: existing.id };
+    const managed =
+      managingTutorId &&
+      (await this.repo.findParentForActor({ id: existing.id, ownerTutorId: managingTutorId }));
+    if (!managed) throw this.parentEmailTaken();
     return { id: existing.id };
   }
 
@@ -754,6 +764,7 @@ export class StudentService {
         if (Object.keys(data).length > 0) parentUpdate = { id: student.parentId, data };
       } else if (dto.parentName || dto.parentFirstName || dto.parentLastName) {
         // No parent linked yet: reuse the tutor's parent with this email (a sibling), else create one.
+        if (dto.parentEmail) await this.assertParentEmailCheckAllowed(actor);
         const sibling = await this.findLinkableParentByEmail(
           dto.parentEmail,
           student.tutorId,
@@ -769,6 +780,11 @@ export class StudentService {
     }
 
     // ── one write: student row, parent row and link together ──
+    // Revoke before the write (a Redis failure then leaves the email unchanged and retryable) and
+    // again after it (a sign-in may have raced the write).
+    const revokeParentId = parentEmailChanged ? student.parentId : null;
+    if (revokeParentId) await revokeAllUserSessions(this.rmqProducer, revokeParentId);
+
     let updated: Omit<typeof student, 'parent' | 'tutor'> = student;
     const hasStudentWrite = Object.keys(studentUpdate).length > 0;
     if (hasStudentWrite || linkParentId !== undefined || parentUpdate || newParent) {
@@ -788,6 +804,7 @@ export class StudentService {
         id: newParent.parent.id,
         email: newParent.parent.email,
         firstName: newParent.parent.firstName,
+        password: newParent.parent.password,
       });
       await notifyRecipients(this.rmqProducer, {
         senderId: actor.id,
@@ -798,16 +815,17 @@ export class StudentService {
           'Tài khoản phụ huynh đã được tạo và liên kết với học sinh. Để đăng nhập, dùng chức năng quên mật khẩu với email này.',
       });
     }
-    // An email change must not leave the parent's old sessions alive.
-    if (parentEmailChanged && student.parentId) {
-      await revokeAllUserSessions(this.rmqProducer, student.parentId);
-    }
+    if (revokeParentId) await revokeAllUserSessions(this.rmqProducer, revokeParentId);
+    if (studentUpdate.tutorId !== undefined) await this.repo.syncParentTutor({ studentId: id });
 
-    return omitPassword(updated);
+    return withVisibleEmail(omitPassword(updated));
   }
 
   async delete(id: string, actor: UserActor) {
-    assertStaff(actor);
+    // Deleting an account is ADMIN-only, the same as the HTTP route and the gateway.
+    if (actor.role !== 'ADMIN') {
+      throw new ForbiddenException(ERROR_MESSAGES.FORBIDDEN_USER_ACTION);
+    }
     assertStudentId(id);
     const student = await this.repo.findById({ id });
     if (!student) throw new NotFoundException(ERROR_MESSAGES.STUDENT_NOT_FOUND);

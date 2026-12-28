@@ -14,6 +14,15 @@ function saltRounds(): number {
   return Math.min(MAX_BCRYPT_ROUNDS, Math.max(MIN_BCRYPT_ROUNDS, parsed));
 }
 
+/** True when a bcrypt hash was made with a lower cost than new hashes get. */
+export function needsRehash(hash: string): boolean {
+  try {
+    return bcrypt.getRounds(hash) < saltRounds();
+  } catch {
+    return false;
+  }
+}
+
 export async function hashData(data: string): Promise<string> {
   try {
     return await bcrypt.hash(data, saltRounds());

@@ -45,6 +45,18 @@ export SERVICE_IMAGE
 command -v docker >/dev/null || die "Chưa cài docker."
 docker compose version >/dev/null 2>&1 || die "Chưa cài docker compose plugin."
 docker info >/dev/null 2>&1 || die "Không gọi được Docker (daemon tắt hoặc user chưa thuộc nhóm docker)."
+log "Lấy docker.env từ ~/tutor trên VPS"
+# Nguồn mặc định là ~/tutor/docker.env; đặt DOCKER_ENV_SRC để lấy file khác.
+ENV_SRC="${DOCKER_ENV_SRC:-$HOME/tutor/docker.env}"
+if [[ -f "$ENV_SRC" ]]; then
+  if [[ "$(realpath -m "$ENV_SRC")" != "$(realpath -m docker.env)" ]]; then
+    install -m 600 "$ENV_SRC" docker.env
+  fi
+  echo "Đã lấy $ENV_SRC"
+else
+  echo "Không có $ENV_SRC, dùng docker.env đang có trong $PWD."
+fi
+
 [[ -f docker.env ]] || die "Thiếu $PWD/docker.env, tạo file này trên VPS trước."
 docker network inspect tutor-app >/dev/null 2>&1 || die "Chưa có mạng tutor-app, chạy hạ tầng trước."
 

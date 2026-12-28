@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 /**
  * One-time "set your password" link for a parent account created by a tutor/admin (S5 follow-up).
  * The token is a random jti kept in Redis under `parent-setup:<jti>` for PARENT_SETUP_TTL_SECONDS. It
@@ -12,7 +14,15 @@ export const parentSetupRedisKey = (jti: string) => `parent-setup:${jti}`;
 export interface ParentSetupToken {
   userId: string;
   email: string;
+  /** Fingerprint of the password hash at issue time; a later password write voids the link. */
+  passwordStamp?: string;
 }
+
+export const passwordStamp = (passwordHash: string | null | undefined): string =>
+  createHash('sha256')
+    .update(passwordHash ?? '')
+    .digest('hex')
+    .slice(0, 32);
 
 /** Parses the stored record; anything malformed is treated as "no such token". */
 export function parseParentSetupToken(raw: string | null | undefined): ParentSetupToken | null {
@@ -20,7 +30,11 @@ export function parseParentSetupToken(raw: string | null | undefined): ParentSet
   try {
     const value = JSON.parse(raw) as Partial<ParentSetupToken>;
     if (typeof value.userId !== 'string' || typeof value.email !== 'string') return null;
-    return { userId: value.userId, email: value.email };
+    return {
+      userId: value.userId,
+      email: value.email,
+      ...(typeof value.passwordStamp === 'string' ? { passwordStamp: value.passwordStamp } : {}),
+    };
   } catch {
     return null;
   }

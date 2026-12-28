@@ -104,6 +104,10 @@ export function assertRpcKeys(self: RpcService, env: EnvLike = process.env): str
     if (length < MIN_RPC_KEY_LENGTH) {
       throw new Error(`${name} must be at least ${MIN_RPC_KEY_LENGTH} characters (got ${length})`);
     }
+    // The sample value of a template is public: anyone could sign with it.
+    if (env.NODE_ENV === 'production' && /replace-with|change[_-]?me/i.test(readKey(env, name)!)) {
+      throw new Error(`${name} is still a placeholder value`);
+    }
   }
   return rpcSecretsFor(self, env);
 }

@@ -25,7 +25,12 @@
 
 ## Migration database
 
-`Deploy` **không** chạy migration. Nếu bản mới đổi schema, chạy `bun run db:migrate` (prisma migrate deploy) với database production trước khi merge vào `develop`.
+`Deploy` **không** chạy migration. Schema của database dùng chung do `gateway`/`tutor` tạo và migrate;
+đổi schema thì làm ở đó trước khi merge vào `develop`.
+
+Không chạy `bun run db:migrate` trên database đã có bảng `users`: migration `init_user` tạo lại
+`user_role` và `users` nên sẽ lỗi "already exists" và để lại bản ghi migration thất bại trong
+`_prisma_migrations` (bảng dùng chung với `tutor`). Lệnh đó chỉ dành cho database trống.
 
 ## Version
 

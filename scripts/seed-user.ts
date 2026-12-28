@@ -7,14 +7,14 @@ import { hashData } from '../src/packages/helpers/hashingData.helper';
 
 const SEED_ACCOUNTS = [
   {
-    email: 'dang04223@gmail.com',
+    email: process.env.SEED_ADMIN_EMAIL?.trim() || 'admin@example.test',
     username: 'admin',
     firstName: 'Admin',
     lastName: 'Account',
     role: 'ADMIN' as const,
   },
   {
-    email: 'chienbinhthephai@gmail.com',
+    email: process.env.SEED_TUTOR_EMAIL?.trim() || 'tutor@example.test',
     username: 'tutor',
     firstName: 'Tutor',
     lastName: 'Account',

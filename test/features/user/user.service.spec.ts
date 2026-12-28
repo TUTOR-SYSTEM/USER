@@ -47,7 +47,9 @@ describe('UserService', () => {
       update: jest.fn().mockResolvedValue(undefined),
       updateStatusGuarded: jest.fn(),
       updateGuarded: jest.fn(),
-      deleteGuarded: jest.fn(),
+      deleteGuarded: jest.fn().mockResolvedValue({ conflict: false }),
+      countTeachingRows: jest.fn().mockResolvedValue(0),
+      hasEnrollmentWithOtherTutor: jest.fn().mockResolvedValue(false),
       updatePassword: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
       buildUserListConditions: jest.fn().mockReturnValue(undefined),
@@ -57,7 +59,7 @@ describe('UserService', () => {
       countActiveAdmins: jest.fn().mockResolvedValue(2),
     };
     rmq = {
-      send: jest.fn().mockResolvedValue({ deleted: 0 }),
+      send: jest.fn().mockResolvedValue({ deleted: 0, count: 1 }),
       emit: jest.fn().mockResolvedValue(undefined),
     };
     const secrets: Record<string, string> = {
@@ -502,7 +504,7 @@ describe('UserService', () => {
       ).resolves.toEqual({
         id: USER_ID,
       });
-      expect(repo.delete).toHaveBeenCalledWith(USER_ID);
+      expect(repo.deleteGuarded).toHaveBeenCalledWith(USER_ID);
     });
 
     it('does not delete when the user is missing', async () => {
@@ -512,7 +514,7 @@ describe('UserService', () => {
       ).rejects.toMatchObject({
         message: ERROR_MESSAGES.USER_NOT_FOUND,
       });
-      expect(repo.delete).not.toHaveBeenCalled();
+      expect(repo.deleteGuarded).not.toHaveBeenCalled();
     });
   });
 
@@ -545,7 +547,7 @@ describe('UserService', () => {
 
     it('uses deleteGuarded for an admin and refuses the last one', async () => {
       repo.findById.mockResolvedValue(row({ role: 'ADMIN' }));
-      repo.deleteGuarded.mockResolvedValue({ conflict: true });
+      repo.deleteGuarded.mockResolvedValue({ conflict: 'last-admin' });
 
       await expect(
         service.deleteUserByAdminService({ actor: ADMIN_ACTOR, id: USER_ID }),
@@ -657,20 +659,22 @@ describe('UserService', () => {
         SID,
       )) as { refreshToken: string };
 
-      // Every session was revoked first, then only the caller's session is written back.
+      // Every session was revoked, then the caller gets a brand new session id.
+      const { sid } = new JwtService({}).decode(refreshToken) as { sid: string };
+      expect(sid).not.toBe(SID);
       expect(rmq.send).toHaveBeenCalledWith('redis.delByPrefix', { prefix: `session:${USER_ID}:` });
       expect(rmq.send).toHaveBeenCalledWith('redis.set', {
-        key: `session:${USER_ID}:${SID}`,
+        key: `session:${USER_ID}:${sid}`,
         value: '1',
         ttlSeconds: expect.any(Number),
       });
       expect(rmq.send).toHaveBeenCalledWith('redis.set', {
-        key: `refresh:${USER_ID}:${SID}`,
+        key: `refresh:${USER_ID}:${sid}`,
         value: expect.any(String),
         ttlSeconds: expect.any(Number),
       });
       const decoded = new JwtService({}).decode(refreshToken) as { sid: string; typ: string };
-      expect(decoded).toMatchObject({ sid: SID, typ: 'refresh' });
+      expect(decoded).toMatchObject({ sid, typ: 'refresh' });
     });
   });
 });
