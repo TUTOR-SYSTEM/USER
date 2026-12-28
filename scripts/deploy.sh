@@ -2,7 +2,7 @@
 # Kéo image từ Docker Hub và chạy lại service `user` trên VPS.
 #
 # Dùng (trên VPS):  SERVICE_IMAGE=<user>/<image>:<version> bash scripts/deploy.sh
-# Cần sẵn: file docker.env trong thư mục này, hạ tầng (postgres/redis/rabbitmq) đang chạy trên mạng tutor-app.
+# Cần sẵn: ~/tutor/docker.env trên VPS (script tự chép vào thư mục deploy), hạ tầng (postgres/redis/rabbitmq) đang chạy trên mạng tutor-app.
 # Repo Docker Hub riêng tư thì cần `docker login` trước.
 # KHÔNG chạy migration database: xem docs/CD.md.
 
@@ -45,18 +45,19 @@ export SERVICE_IMAGE
 command -v docker >/dev/null || die "Chưa cài docker."
 docker compose version >/dev/null 2>&1 || die "Chưa cài docker compose plugin."
 docker info >/dev/null 2>&1 || die "Không gọi được Docker (daemon tắt hoặc user chưa thuộc nhóm docker)."
-log "Chuẩn bị docker.env"
-# File docker.env đang có trong thư mục deploy được GIỮ NGUYÊN, không ghi đè.
-# Chỉ khi chưa có file nào thì chép một lần từ nguồn (mặc định ~/tutor/docker.env; đặt DOCKER_ENV_SRC để đổi).
+log "Lấy docker.env từ ~/tutor trên VPS"
+# Nguồn mặc định là ~/tutor/docker.env (ghi đè bản cũ trong thư mục deploy mỗi lần chạy);
+# đặt DOCKER_ENV_SRC để lấy file khác.
 ENV_SRC="${DOCKER_ENV_SRC:-$HOME/tutor/docker.env}"
-if [[ -f docker.env ]]; then
-  echo "Giữ nguyên $PWD/docker.env (không ghi đè)."
-elif [[ -f "$ENV_SRC" ]]; then
-  install -m 600 "$ENV_SRC" docker.env
-  echo "Chưa có docker.env, đã chép một lần từ $ENV_SRC."
+if [[ -f "$ENV_SRC" ]]; then
+  if [[ "$(realpath -m "$ENV_SRC")" != "$(realpath -m docker.env)" ]]; then
+    install -m 600 "$ENV_SRC" docker.env
+  fi
+  echo "Đã lấy $ENV_SRC"
 else
-  die "Thiếu $PWD/docker.env và không có nguồn $ENV_SRC, tạo file này trên VPS trước."
+  echo "Không có $ENV_SRC, dùng docker.env đang có trong $PWD."
 fi
+[[ -f docker.env ]] || die "Thiếu $PWD/docker.env, tạo ~/tutor/docker.env trên VPS trước."
 docker network inspect tutor-app >/dev/null 2>&1 || die "Chưa có mạng tutor-app, chạy hạ tầng trước."
 
 # Kiểm tra biến bắt buộc trước khi kéo image, để thiếu biến báo đúng tên thay vì lỗi nội suy của compose.
