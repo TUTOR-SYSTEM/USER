@@ -39,8 +39,8 @@ jobs:
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
           DEPLOY_KEY_B64: ${{ secrets.DEPLOY_KEY_B64 }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
@@ -58,8 +58,8 @@ jobs:
               fi
             done
           }
-          check variable DOCKERHUB_USERNAME
-          check secret DOCKERHUB_TOKEN VPS_HOST VPS_USER DEPLOY_KEY_B64 VPS_KNOWN_HOSTS
+          check variable DOCKERHUB_USERNAME VPS_HOST VPS_USER
+          check secret DOCKERHUB_TOKEN DEPLOY_KEY_B64 VPS_KNOWN_HOSTS
           if [ "$missing" -gt 0 ]; then
             echo "::error::Thiếu $missing biến cấu hình, dừng trước khi build."
             exit 1
@@ -148,9 +148,9 @@ jobs:
       - name: Chép file lên VPS
         id: copy_files
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT }}
         run: |
           tar -czf - docker-compose.yml scripts/deploy.sh scripts/check-env.mjs |
             ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes -o ConnectTimeout=15 "$VPS_USER@$VPS_HOST" \
@@ -159,10 +159,10 @@ jobs:
       - name: Deploy
         id: remote_deploy
         env:
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
           IMAGE_DIGEST: ${{ needs.docker.outputs.digest }}
-          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_PORT: ${{ vars.VPS_PORT }}
         run: |
           rc=0
           ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes -o ConnectTimeout=15 \
