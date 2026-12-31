@@ -23,8 +23,8 @@ export const LEGACY_RPC_KEY_ENV = 'RPC_ACTOR_SECRET';
 const PAIR_KEY_ENV: Readonly<Record<string, string>> = {
   'gateway|user': 'RPC_KEY_GATEWAY_USER',
   'gateway|tutor': 'RPC_KEY_GATEWAY_TUTOR',
-  'gateway|third': 'RPC_KEY_GATEWAY_THIRD',
-  'tutor|third': 'RPC_KEY_TUTOR_THIRD',
+  'gateway|third': 'RPC_KEY_THIRD_GATEWAY',
+  'tutor|third': 'RPC_KEY_THIRD_TUTOR',
   'tutor|user': 'RPC_KEY_TUTOR_USER',
   'third|user': 'RPC_KEY_THIRD_USER',
 };
